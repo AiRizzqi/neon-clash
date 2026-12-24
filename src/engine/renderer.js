@@ -15,7 +15,8 @@
 import { drawText, textWidth } from './pixelfont.js';
 import { drawFighterSprite, previewAnim } from './sprites.js';
 import { STAGE, STATE } from './fighter.js';
-import { BALANCE, CHARACTERS } from '../data/characters.js';
+import { MODE_BALANCE } from './characterModes.js';
+import { BALANCE, CHARACTERS, getCharPalette } from '../data/characters.js';
 import { ARENAS } from '../data/arenas.js';
 
 export const W = 480;
@@ -84,12 +85,13 @@ const ELEMENTS = {
     ctx.globalAlpha = 1;
   },
 
-  moon(ctx, el, t, arena) {
+  moon(ctx, el, t, arena, fx) {
+    const surge = fx ? fx.moonPulse : 0;
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    ctx.fillStyle = el.color;
-    const pulse = 0.8 + 0.2 * Math.sin(t * 1.2);
-    for (let k = 8; k >= 1; k--) { ctx.globalAlpha = 0.035 * pulse; circle(ctx, el.x, el.y, el.r + k * 6); }
+    ctx.fillStyle = surge > 0.2 ? '#ff6a78' : el.color;
+    const pulse = 0.8 + 0.2 * Math.sin(t * 1.2) + surge * 1.4;
+    for (let k = 8; k >= 1; k--) { ctx.globalAlpha = (0.035 + surge * 0.025) * pulse; circle(ctx, el.x, el.y, el.r + k * (6 + surge * 3)); }
     ctx.restore();
     ctx.fillStyle = el.color;
     circle(ctx, el.x, el.y, el.r);
@@ -97,7 +99,7 @@ const ELEMENTS = {
     ctx.fillStyle = sampleStops(arena.sky, el.y / FLOOR_TOP);
     circle(ctx, el.x + 8, el.y - 4, el.r - 3);
     ctx.fillStyle = '#ffb0a0';
-    ctx.globalAlpha = 0.6 + 0.3 * Math.sin(t * 2);
+    ctx.globalAlpha = Math.min(1, 0.6 + 0.3 * Math.sin(t * 2) + surge * 0.4);
     ctx.fillRect(el.x - el.r + 2, el.y + 6, 2, 8);
     ctx.globalAlpha = 1;
   },
@@ -217,9 +219,11 @@ const ELEMENTS = {
     }
   },
 
-  billboards(ctx, el, t) {
+  billboards(ctx, el, t, arena, fx) {
+    const surge = fx ? fx.neonSurge : 0;
     for (const b of el.items) {
-      const on = Math.sin(t * 2.6 + b.phase * 1.7) > -0.7 || hash(Math.floor(t * 14) + b.phase) > 0.5;
+      const flick = surge > 0.1 ? (Math.floor(t * 40 + b.phase) % 2 === 0) : true;
+      const on = flick && (Math.sin(t * 2.6 + b.phase * 1.7) > -0.7 || hash(Math.floor(t * 14) + b.phase) > 0.5);
       // tiang penyangga
       ctx.fillStyle = '#05050c';
       ctx.fillRect(b.x + 6, b.y + b.h, 2, 20); ctx.fillRect(b.x + b.w - 8, b.y + b.h, 2, 20);
@@ -229,8 +233,8 @@ const ELEMENTS = {
         ctx.save();
         ctx.globalCompositeOperation = 'lighter';
         ctx.fillStyle = b.color;
-        ctx.globalAlpha = 0.12; ctx.fillRect(b.x - 6, b.y - 6, b.w + 12, b.h + 12);
-        ctx.globalAlpha = 0.14; ctx.fillRect(b.x - 2, b.y - 2, b.w + 4, b.h + 4);
+        ctx.globalAlpha = 0.12 + surge * 0.16; ctx.fillRect(b.x - 6, b.y - 6, b.w + 12, b.h + 12);
+        ctx.globalAlpha = 0.14 + surge * 0.18; ctx.fillRect(b.x - 2, b.y - 2, b.w + 4, b.h + 4);
         ctx.restore();
       }
       const col = on ? b.color : '#3a2a44';
@@ -242,15 +246,18 @@ const ELEMENTS = {
     }
   },
 
-  rain(ctx, el, t) {
+  rain(ctx, el, t, arena, fx) {
+    const gust = fx ? fx.stormGust : 0;
+    const slant = 70 + gust * 90;
+    const dxTail = gust > 0.3 ? -2 : -1;
     ctx.fillStyle = el.light ? '#b8d0ff' : '#8fb4ff';
     for (let i = 0; i < el.count; i++) {
-      const sp = 260 + hash(i * 1.3) * 120;
-      const x = mod(hash(i * 1.7) * (W + 80) - t * 70, W + 80) - 20;
+      const sp = 260 + gust * 110 + hash(i * 1.3) * 120;
+      const x = mod(hash(i * 1.7) * (W + 80) - t * slant, W + 80) - 20;
       const y = mod(hash(i * 2.3) * (H + 20) + t * sp, H + 20) - 10;
-      ctx.globalAlpha = 0.25 + hash(i * 5.1) * 0.35;
+      ctx.globalAlpha = 0.25 + hash(i * 5.1) * 0.35 + gust * 0.12;
       ctx.fillRect(Math.round(x), Math.round(y), 1, 3);
-      ctx.fillRect(Math.round(x) - 1, Math.round(y) + 3, 1, 3);
+      ctx.fillRect(Math.round(x) + dxTail, Math.round(y) + 3, 1, 3);
     }
     // percikan di lantai
     ctx.globalAlpha = 0.5;
@@ -283,10 +290,11 @@ const ELEMENTS = {
     }
   },
 
-  lavaRiver(ctx, el, t) {
+  lavaRiver(ctx, el, t, arena, fx) {
+    const surge = fx ? fx.lavaSurge : 0;
     const { top, h } = el;
     for (let r = 0; r < h; r += 2) {
-      ctx.fillStyle = mixHex('#7a1400', '#ff7a1a', 0.25 + 0.45 * (r / h));
+      ctx.fillStyle = mixHex('#7a1400', surge > 0.2 ? '#ffae30' : '#ff7a1a', Math.min(1, 0.25 + 0.45 * (r / h) + surge * 0.3));
       ctx.fillRect(0, top + r, W, 2);
     }
     for (let i = 0; i < 26; i++) {
@@ -296,12 +304,14 @@ const ELEMENTS = {
       ctx.fillStyle = hash(i + 4) > 0.5 ? '#ffd24a' : '#ff9a2a';
       ctx.fillRect(Math.round(x), y, Math.round(w), 2);
     }
+    // Gelombang panas pixel art + cahaya lava yang meningkat saat Special
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     for (let k = 0; k < 14; k++) {
-      ctx.globalAlpha = 0.012 * (14 - k) * (0.85 + 0.15 * Math.sin(t * 2));
+      ctx.globalAlpha = (0.012 + surge * 0.022) * (14 - k) * (0.85 + 0.15 * Math.sin(t * 2));
       ctx.fillStyle = '#ff6a00';
-      ctx.fillRect(0, top - k * 3, W, 3);
+      const waveX = Math.round(Math.sin(t * 4 + k * 0.9) * (3 + surge * 4));
+      ctx.fillRect(waveX, top - k * 3, W, 2);
     }
     ctx.restore();
     ctx.fillStyle = '#200806';
@@ -370,16 +380,20 @@ const ELEMENTS = {
     ctx.globalAlpha = 1;
   },
 
-  lightning(ctx, el, t) {
-    const { l, b, d } = lightningLevel(t);
+  lightning(ctx, el, t, arena, fx) {
+    const base = lightningLevel(t);
+    const koFlash = fx ? fx.stormLightning : 0;
+    const l = Math.max(base.l, koFlash);
+    const b = koFlash > 0.05 ? 99 : base.b;
+    const d = koFlash > 0.05 ? 0.1 : base.d;
     if (l <= 0) return;
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     ctx.fillStyle = '#8fb0ff';
-    ctx.globalAlpha = l * 0.45;
+    ctx.globalAlpha = l * 0.48;
     ctx.fillRect(0, 0, W, FLOOR_TOP);
-    if (d < 0.28) { // garis sambaran petir bergerigi
-      let x = hash(b * 5.5) * 360 + 60, y = 0, i = 0;
+    if (d < 0.28) { // garis sambaran petir bergerigi (termasuk sambaran K.O.!)
+      let x = hash(b * 5.5) * 320 + 80, y = 0, i = 0;
       ctx.globalAlpha = 1;
       while (y < 190) {
         const nx = x + (hash(b * 7 + i) - 0.5) * 30, ny = y + 11;
@@ -456,7 +470,7 @@ export class Renderer {
   }
 
   /* ---------------- ARENA ---------------- */
-  drawArena(ctx, arena, t) {
+  drawArena(ctx, arena, t, arenaFx = null) {
     // Langit berpita-pita (tampilan pixel art)
     const BANDS = 30;
     for (let i = 0; i < BANDS; i++) {
@@ -465,13 +479,13 @@ export class Renderer {
       ctx.fillRect(0, y0, W, y1 - y0 + 1);
     }
     ctx.globalAlpha = 1;
-    for (const el of arena.elements) if (!FOREGROUND.has(el.type)) ELEMENTS[el.type]?.(ctx, el, t, arena);
-    this.drawFloor(ctx, arena, t);
-    for (const el of arena.elements) if (FOREGROUND.has(el.type)) ELEMENTS[el.type]?.(ctx, el, t, arena);
+    for (const el of arena.elements) if (!FOREGROUND.has(el.type)) ELEMENTS[el.type]?.(ctx, el, t, arena, arenaFx);
+    this.drawFloor(ctx, arena, t, arenaFx);
+    for (const el of arena.elements) if (FOREGROUND.has(el.type)) ELEMENTS[el.type]?.(ctx, el, t, arena, arenaFx);
     ctx.globalAlpha = 1;
   }
 
-  drawFloor(ctx, arena, t) {
+  drawFloor(ctx, arena, t, arenaFx = null) {
     const f = arena.floor;
     ctx.fillStyle = f.color;
     ctx.fillRect(0, FLOOR_TOP, W, H - FLOOR_TOP);
@@ -498,14 +512,15 @@ export class Renderer {
       persp(9, 26);
       ctx.fillRect(0, FLOOR_TOP + 10, W, 1); ctx.fillRect(0, FLOOR_TOP + 22, W, 1); ctx.fillRect(0, FLOOR_TOP + 38, W, 1);
     } else if (f.type === 'wet') {
+      const surge = arenaFx ? arenaFx.neonSurge : 0;
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
-      // pantulan neon di lantai basah (bergetar halus)
+      // pantulan neon di lantai basah (bergetar halus & menguat saat impact besar)
       const items = (arena.elements.find((e) => e.type === 'billboards') || { items: [] }).items;
       for (const b of items) {
         for (let r = 0; r < 44; r += 2) {
           const sh = Math.sin(t * 3 + r * 0.7 + b.phase) * 2;
-          ctx.globalAlpha = 0.13 * (1 - r / 44);
+          ctx.globalAlpha = (0.13 + surge * 0.14) * (1 - r / 44);
           ctx.fillStyle = b.color;
           ctx.fillRect(Math.round(b.x + sh), FLOOR_TOP + 3 + r, b.w, 2);
         }
@@ -566,7 +581,8 @@ export class Renderer {
   /* ---------------- KARAKTER ---------------- */
   drawFighter(ctx, f) {
     const data = f.data;
-    const acc = data.colors.accent;
+    const pal = f.colors || data.colors;
+    const acc = pal.accent;
     const lift = STAGE.floorY - f.y;
     // bayangan di lantai (mengecil saat melompat tinggi)
     const sw = Math.max(8, Math.round((data.body.width + 10) * (1 - Math.min(lift, 90) / 160)));
@@ -580,7 +596,7 @@ export class Renderer {
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
       for (const a of f.afterimages) {
-        drawFighterSprite(ctx, data, a, { tint: acc, alpha: (a.life / a.maxLife) * 0.45, x: a.x, y: a.y, facing: a.facing });
+        drawFighterSprite(ctx, data, a, { palette: pal, tint: acc, alpha: (a.life / a.maxLife) * 0.45, x: a.x, y: a.y, facing: a.facing });
       }
       ctx.restore();
     }
@@ -633,7 +649,7 @@ export class Renderer {
       ctx.restore();
     }
 
-    // Indikator Super Armor terbatas (Titan-X akhir startup Overload Crusher)
+    // Indikator Super Armor terbatas (Titan-X akhir startup Overload Crusher / Reactor Mode)
     if (f.hasSuperArmor()) {
       const hb = f.getHurtbox();
       ctx.save();
@@ -645,7 +661,30 @@ export class Renderer {
       ctx.restore();
     }
 
-    drawFighterSprite(ctx, data, f.getAnim(), { flash: f.hitFlash > 0 || f.armorFlash > 0, x: f.x, y: f.y, facing: f.facing });
+    // Cincin aura lantai proporsional saat Character Mode aktif (tanpa mengganggu visibilitas)
+    if (f.modeActive && f.state !== STATE.KO) {
+      const mc = f.modeCfg?.color || acc;
+      const t = f.tick;
+      const rr = 17 + Math.sin(t * 0.25) * 2;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = 0.52;
+      ctx.fillStyle = mc;
+      for (let i = 0; i < 20; i++) {
+        const ang = (i / 20) * Math.PI * 2 + t * 0.06;
+        ctx.fillRect(Math.round(f.x + Math.cos(ang) * rr), Math.round(STAGE.floorY + Math.sin(ang) * rr * 0.26), 2, 1);
+      }
+      ctx.restore();
+    }
+
+    drawFighterSprite(ctx, data, f.getAnim(), { palette: pal, flash: f.hitFlash > 0 || f.armorFlash > 0, x: f.x, y: f.y, facing: f.facing });
+
+    // Penanda jendela Unique Defense Reversal (input manual terbuka!)
+    if (f.reversalWindow > 0 && f.state !== STATE.KO && f.state !== STATE.FINISHER) {
+      drawText(ctx, 'REV!', Math.round(f.x), Math.round(f.y - data.body.height - 14), {
+        color: f.modeCfg?.color || '#ffe14a', scale: 1, align: 'center', shadow: '#000',
+      });
+    }
 
     // Kilau peringatan (glint star) di tubuh karakter selama charge Unblockable
     if (chargingUnblock) {
@@ -707,7 +746,8 @@ export class Renderer {
   }
 
   drawProjectile(ctx, p, t) {
-    const dir = p.dir, col = p.owner.data.colors.accent, col2 = p.owner.data.colors.accent2;
+    const pal = p.owner.colors || p.owner.data.colors;
+    const dir = p.dir, col = pal.accent, col2 = pal.accent2;
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     // jejak energi di belakang
@@ -744,11 +784,15 @@ export class Renderer {
     this.drawHpBar(ctx, p2, 280, 10, 186, 11, -1, t);
     this.drawEnergyBar(ctx, p1, 14, 33, 112, 5, 1, t);
     this.drawEnergyBar(ctx, p2, 354, 33, 112, 5, -1, t);
+    // Bar Mode Karakter (Meter / Durasi aktif) tepat di bawah bar Energi
+    this.drawModeBar(ctx, p1, 14, 41, 92, 4, 1, t);
+    this.drawModeBar(ctx, p2, 374, 41, 92, 4, -1, t);
 
-    drawText(ctx, p1.name, 14, 24, { color: p1.data.colors.accent, shadow: '#000' });
+    drawText(ctx, p1.name, 14, 24, { color: p1.colors.accent, shadow: '#000' });
     drawText(ctx, 'P1', 14 + textWidth(p1.name) + 6, 24, { color: '#8a8aa8', shadow: '#000' });
-    drawText(ctx, p2.name, 466, 24, { color: p2.data.colors.accent, shadow: '#000', align: 'right' });
-    drawText(ctx, 'CPU', 466 - textWidth(p2.name) - 6, 24, { color: '#8a8aa8', shadow: '#000', align: 'right' });
+    drawText(ctx, p2.name, 466, 24, { color: p2.colors.accent, shadow: '#000', align: 'right' });
+    const p2Tag = match.pvp ? 'P2' : (match.cfg.isBoss ? 'BOSS' : 'CPU');
+    drawText(ctx, p2Tag, 466 - textWidth(p2.name) - 6, 24, { color: match.cfg.isBoss ? '#ff5a66' : '#8a8aa8', shadow: '#000', align: 'right' });
 
     // Timer (atau badge TRAINING di Training Mode)
     const sec = Math.max(0, Math.ceil(match.timer / 60));
@@ -762,20 +806,29 @@ export class Renderer {
       drawText(ctx, String(sec).padStart(2, '0'), 240, 11, { color: low ? '#ff5a66' : '#ffffff', scale: 3, align: 'center', glow: low ? '#ff3b4a' : '#6a6aff' });
     }
 
-    // Indikator ronde (Best of 3) — disembunyikan di Training Mode
+    // Indikator ronde (Best of 3 / Survival 1 ronde) + label Arcade / Survival / Training
     if (!match.training) {
-      for (let i = 0; i < BALANCE.roundsToWin; i++) {
-        this.drawPip(ctx, 220 - i * 11, 36, p1.data.colors.accent, i < match.wins[0]);
-        this.drawPip(ctx, 260 + i * 11, 36, p2.data.colors.accent, i < match.wins[1]);
+      const need = match.roundsToWin || BALANCE.roundsToWin;
+      for (let i = 0; i < need; i++) {
+        this.drawPip(ctx, 220 - i * 11, 36, p1.colors.accent, i < match.wins[0]);
+        this.drawPip(ctx, 260 + i * 11, 36, p2.colors.accent, i < match.wins[1]);
       }
-      drawText(ctx, 'ROUND ' + match.round, 240, 45, { color: '#7a7a9a', align: 'center', shadow: '#000' });
+      if (match.cfg.mode === 'arcade') {
+        const stTxt = match.cfg.isBoss ? 'FINAL BOSS' : `STG ${match.cfg.arcadeStage}/${match.cfg.arcadeTotal}`;
+        drawText(ctx, stTxt, 240, 45, { color: match.cfg.isBoss ? '#ff5a66' : '#ffe14a', align: 'center', shadow: '#000' });
+      } else if (match.cfg.mode === 'survival') {
+        drawText(ctx, `STREAK ${match.cfg.survivalStreak || 0}`, 240, 45, { color: '#39ff88', align: 'center', shadow: '#000' });
+      } else {
+        drawText(ctx, 'ROUND ' + match.round, 240, 45, { color: '#7a7a9a', align: 'center', shadow: '#000' });
+      }
     } else {
-      drawText(ctx, 'TRAINING MODE', 240, 38, { color: '#6ad8ff', align: 'center', shadow: '#000' });
+      const slow = match.trainingCtrl && match.trainingCtrl.opts.slowScale < 1 ? ` ${match.trainingCtrl.opts.slowScale}X` : '';
+      drawText(ctx, 'TRAIN' + slow, 240, 38, { color: '#6ad8ff', align: 'center', shadow: '#000' });
     }
 
-    // Indikator Defense Break: ikon perisai retak + timer kecil di dekat HP bar
-    this.drawDefBreakBadge(ctx, p1, 14, 41, 1);
-    this.drawDefBreakBadge(ctx, p2, 466, 41, -1);
+    // Indikator Defense Break: ikon perisai retak + timer kecil di bawah Mode bar
+    this.drawDefBreakBadge(ctx, p1, 14, 49, 1);
+    this.drawDefBreakBadge(ctx, p2, 466, 49, -1);
 
     // Combo counter
     for (const [f, side] of [[p1, 1], [p2, -1]]) {
@@ -796,19 +849,129 @@ export class Renderer {
       ctx.restore();
     }
 
-    // Daftar panduan Signature Combo di Training Mode (pojok kiri atas bawah energi)
-    if (match.training && p1.data.signatureCombos) {
-      const list = p1.data.signatureCombos;
+    // Panel Training Mode 2.0: Input History (kiri), Frame Data & Combo Scaling + Mode (kanan)
+    // Disembunyikan sesaat saat Super Freeze agar Cut-In Special tampil 100% bersih
+    if (match.training && match.trainingCtrl && !match.superFreeze?.active) {
+      const tc = match.trainingCtrl;
+      const ds = tc.dmgStats;
+      // 1. Input History P1 (strip tipis pojok kiri, tidak menghalangi karakter)
+      const hist = tc.inputHistory;
       ctx.fillStyle = 'rgba(5,5,15,0.62)';
-      ctx.fillRect(8, 86, 174, 12 + list.length * 10);
-      drawText(ctx, p1.name + ' COMBOS:', 12, 89, { color: p1.data.colors.accent, shadow: '#000' });
-      list.forEach((c, idx) => {
-        const active = match.lastSigCombo && match.lastSigCombo.name === c.name;
-        drawText(ctx, c.notation + ' - ' + c.name, 12, 99 + idx * 10, {
-          color: active ? '#ffe14a' : '#cfd3ff', shadow: '#000',
-        });
-      });
+      ctx.fillRect(6, 58, 54, 14 + Math.max(1, hist.length) * 9);
+      drawText(ctx, 'INPUTS', 10, 61, { color: p1.colors.accent, shadow: '#000' });
+      if (!hist.length) drawText(ctx, '-', 10, 71, { color: '#6a6f94', shadow: '#000' });
+      for (let i = 0; i < hist.length; i++) {
+        drawText(ctx, hist[i], 10, 71 + i * 9, { color: i === 0 ? '#ffe14a' : '#b8c0e6', shadow: '#000' });
+      }
+
+      // 2. Panel Kanan: Mode, Combo/Scaling, Frame Data & Dummy Mode
+      const modeStatus = p1.modeActive
+        ? `${p1.modeCfg.shortName} ${(p1.modeTimer / 60).toFixed(1)}S`
+        : (p1.modeDisabled ? 'MODE OFF' : `${Math.floor(p1.modeMeter)}%${p1.modeMeter >= 100 ? ' RDY' : ''}`);
+      const fd = p1.lastFrameData;
+      const fdLine1 = fd ? fd.name.slice(0, 18) : 'FRAME DATA';
+      const fdLine2 = fd ? `S${fd.startup} A${fd.active} R${fd.recovery} H${fd.onHit >= 0 ? '+' : ''}${fd.onHit}` : 'S- A- R- H-';
+      ctx.fillStyle = 'rgba(5,5,15,0.68)';
+      ctx.fillRect(334, 58, 140, 68);
+      drawText(ctx, 'MODE:' + modeStatus, 338, 61, { color: p1.modeActive ? p1.modeCfg.color : '#b8c0ff', shadow: '#000' });
+      drawText(ctx, `DMG:${ds.lastHit} CMB:${ds.comboTotal}`, 338, 71, { color: '#ffe14a', shadow: '#000' });
+      drawText(ctx, `SCL:${ds.scalingPct}% N:${ds.normalHit} M:${ds.modeHit}`, 338, 81, { color: '#39ff88', shadow: '#000' });
+      drawText(ctx, fdLine1, 338, 92, { color: '#00f0ff', shadow: '#000' });
+      drawText(ctx, fdLine2, 338, 102, { color: '#e6e8ff', shadow: '#000' });
+      drawText(ctx, `DUM:${tc.opts.dummyMode.toUpperCase().slice(0, 7)} ${tc.opts.frameStepPaused ? 'STEP' : ''}`, 338, 114, { color: '#9aa0d8', shadow: '#000' });
     }
+  }
+
+  /** Overlay Super Freeze & Cut-In saat Special (L) diaktifkan (FASE 4). */
+  drawSuperFreeze(ctx, sf) {
+    if (!sf || !sf.active || !sf.fighter) return;
+    const f = sf.fighter;
+    const pal = f.colors || f.data.colors;
+    const prog = 1 - sf.frames / Math.max(1, sf.total);
+    const slide = Math.min(1, prog * 3.5);
+    const side = f.slot === 0 ? 1 : -1;
+
+    // Latar belakang gelap dramatis
+    ctx.fillStyle = 'rgba(3, 3, 12, 0.74)';
+    ctx.fillRect(0, 0, W, H);
+
+    // Pita diagonal / horizontal energi bercahaya di tengah layar
+    const bandY = 76;
+    const bandH = 82;
+    ctx.fillStyle = '#09091a';
+    ctx.fillRect(0, bandY, W, bandH);
+    ctx.fillStyle = pal.accent;
+    ctx.fillRect(0, bandY, W, 2);
+    ctx.fillRect(0, bandY + bandH - 2, W, 2);
+
+    // Garis kecepatan sinematik
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 14; i++) {
+      const ly = bandY + 6 + ((i * 19) % (bandH - 12));
+      const lx = mod(i * 73 + prog * 380 * side, W + 120) - 60;
+      ctx.globalAlpha = 0.25 + (i % 3) * 0.12;
+      ctx.fillStyle = i % 2 ? pal.accent : pal.accent2;
+      ctx.fillRect(Math.round(lx), ly, 46 + (i % 4) * 18, 2);
+    }
+    ctx.restore();
+
+    // Siluet besar karakter meluncur masuk di sisi caster
+    const sx = side > 0 ? Math.round(-20 + slide * 124) : Math.round(W + 20 - slide * 124);
+    const sy = bandY + bandH + 26;
+    const anim = f.getAnim();
+    drawFighterSprite(ctx, f.data, anim, { palette: pal, tint: pal.accent, alpha: 0.35, x: sx - side * 6, y: sy, facing: side, scaleMul: 1.72 });
+    drawFighterSprite(ctx, f.data, anim, { palette: pal, tint: '#090918', alpha: 0.95, x: sx, y: sy, facing: side, scaleMul: 1.66 });
+    drawFighterSprite(ctx, f.data, anim, { palette: pal, alpha: 0.85, x: sx + side * 2, y: sy, facing: side, scaleMul: 1.66 });
+
+    // Nama karakter + Nama Jurus Spesial mencolok
+    const tx = side > 0 ? 292 : 188;
+    drawText(ctx, f.name + ' SPECIAL', tx, bandY + 14, { color: pal.accent2, scale: 1, align: 'center', shadow: '#000' });
+    drawText(ctx, sf.moveName + '!', tx, bandY + 32, { color: '#ffffff', scale: 2, align: 'center', shadow: '#000', glow: pal.accent });
+  }
+
+  /** Bar Mode Karakter (Meter pengisian -> berubah menjadi timer durasi saat Mode aktif). */
+  drawModeBar(ctx, f, x, y, w, h, side, t) {
+    const mc = f.modeCfg || { color: f.colors.accent, shortName: 'MODE', duration: 360 };
+    const col = f.colors?.accent || mc.color;
+    ctx.fillStyle = '#000'; ctx.fillRect(x - 1, y - 1, w + 2, h + 2);
+    ctx.fillStyle = '#0f1020'; ctx.fillRect(x, y, w, h);
+    if (f.modeActive) {
+      const ratio = Math.max(0, Math.min(1, f.modeTimer / Math.max(1, mc.duration)));
+      const bw = Math.round(w * ratio);
+      const pulse = (t >> 2) % 2;
+      ctx.fillStyle = pulse ? '#ffffff' : col;
+      ctx.fillRect(side > 0 ? x : x + w - bw, y, bw, h);
+      const sec = (f.modeTimer / 60).toFixed(1) + 'S';
+      drawText(ctx, mc.shortName + ' ' + sec, side > 0 ? x + w + 5 : x - 5, y - 1, {
+        color: pulse ? '#ffffff' : col, align: side > 0 ? 'left' : 'right', shadow: '#000',
+      });
+    } else {
+      const ratio = Math.max(0, Math.min(1, f.modeMeter / MODE_BALANCE.maxMeter));
+      const bw = Math.round(w * ratio);
+      const ready = ratio >= 1 && !f.modeDisabled;
+      ctx.fillStyle = ready && (t >> 3) % 2 ? '#ffffff' : col;
+      ctx.fillRect(side > 0 ? x : x + w - bw, y, bw, h);
+      if (ready) {
+        drawText(ctx, 'T:' + mc.shortName, side > 0 ? x + w + 5 : x - 5, y - 1, {
+          color: (t >> 3) % 2 ? '#ffffff' : col, align: side > 0 ? 'left' : 'right', shadow: '#000',
+        });
+      }
+    }
+  }
+
+  /** Pita sinematik & nama Finisher di pita atas layar (bebas dari toolbar bawah & tanpa menggeser HUD). */
+  drawFinisherOverlay(ctx, fin) {
+    if (!fin || !fin.active || !fin.cfg) return;
+    ctx.fillStyle = 'rgba(2,2,10,0.86)';
+    ctx.fillRect(0, 0, W, 20);
+    ctx.fillRect(0, H - 16, W, 16);
+    ctx.fillStyle = fin.cfg.color;
+    ctx.fillRect(0, 20, W, 1);
+    ctx.fillRect(0, H - 17, W, 1);
+    drawText(ctx, fin.cfg.name, W / 2, 6, {
+      color: '#ffffff', scale: 1, align: 'center', shadow: '#000', glow: fin.cfg.color,
+    });
   }
 
   /** Ikon perisai retak pixel-art + timer Defense Break. */
@@ -843,7 +1006,7 @@ export class Renderer {
     const bx = (bw) => (side > 0 ? x : x + w - bw);
     ctx.fillStyle = '#ffd23a'; ctx.fillRect(bx(gw), y, gw, h);        // efek kuning yang menyusut
     const low = ratio < 0.25;
-    const col = low && (t >> 3) % 2 ? '#ff3b4a' : f.data.colors.accent;
+    const col = low && (t >> 3) % 2 ? '#ff3b4a' : (f.colors?.accent || f.data.colors.accent);
     ctx.fillStyle = col; ctx.fillRect(bx(hw), y, hw, h);
     ctx.fillStyle = 'rgba(255,255,255,0.35)'; ctx.fillRect(bx(hw), y, hw, 2);   // highlight
     ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.fillRect(bx(hw), y + h - 2, hw, 2);
@@ -858,12 +1021,13 @@ export class Renderer {
     const ratio = f.energy / BALANCE.maxEnergy;
     const ew = Math.round(w * ratio);
     const full = ratio >= 1;
-    ctx.fillStyle = full && (t >> 2) % 2 ? '#ffffff' : f.data.colors.accent2;
+    const pal = f.colors || f.data.colors;
+    ctx.fillStyle = full && (t >> 2) % 2 ? '#ffffff' : pal.accent2;
     ctx.fillRect(side > 0 ? x : x + w - ew, y, ew, h);
     ctx.fillStyle = 'rgba(0,0,0,0.5)';
     for (let i = 1; i < 5; i++) ctx.fillRect(x + Math.round(w * i / 5), y, 1, h);
     if (full) {
-      drawText(ctx, 'SPECIAL!', side > 0 ? x + w + 5 : x - 5, y - 1, { color: (t >> 3) % 2 ? '#ffffff' : f.data.colors.accent, align: side > 0 ? 'left' : 'right', shadow: '#000' });
+      drawText(ctx, 'SPECIAL!', side > 0 ? x + w + 5 : x - 5, y - 1, { color: (t >> 3) % 2 ? '#ffffff' : pal.accent, align: side > 0 ? 'left' : 'right', shadow: '#000' });
     }
   }
 
@@ -904,18 +1068,19 @@ export class Renderer {
   }
 
   /* ---------------- PREVIEW (menu) ---------------- */
-  /** Preview karakter animasi di canvas kecil (kartu pilih karakter). */
-  drawCharPreview(ctx, charId, tFrames, w, h) {
+  /** Preview karakter animasi di canvas kecil (mendukung Palette Swap). */
+  drawCharPreview(ctx, charId, tFrames, w, h, paletteIdx = 0) {
     const data = CHARACTERS[charId];
+    const pal = getCharPalette(data, paletteIdx);
     ctx.clearRect(0, 0, w, h);
     const g = ctx.createRadialGradient(w / 2, h * 0.6, 4, w / 2, h * 0.6, w * 0.7);
-    g.addColorStop(0, data.colors.accent + '55');
+    g.addColorStop(0, pal.accent + '55');
     g.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
     ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(w / 2 - 22, h - 14, 44, 3);
-    ctx.fillStyle = data.colors.accent; ctx.globalAlpha = 0.5; ctx.fillRect(10, h - 12, w - 20, 1); ctx.globalAlpha = 1;
+    ctx.fillStyle = pal.accent; ctx.globalAlpha = 0.5; ctx.fillRect(10, h - 12, w - 20, 1); ctx.globalAlpha = 1;
     const a = previewAnim(data, tFrames);
-    drawFighterSprite(ctx, data, a, { x: w / 2 - 6, y: h - 12, facing: 1, scaleMul: 0.78 });
+    drawFighterSprite(ctx, data, a, { palette: pal, x: w / 2 - 6, y: h - 12, facing: 1, scaleMul: 0.78 });
   }
 
   /** Layar judul: arena neon + logo bercahaya + dua petarung. */
@@ -943,6 +1108,6 @@ export class Renderer {
     ctx.fillStyle = '#00f0ff'; ctx.fillRect(W / 2 - 140, 74, 280, 2);
     ctx.fillStyle = '#ff2bd6'; ctx.fillRect(W / 2 - 140, 82, 280, 2);
     ctx.restore();
-    drawText(ctx, 'PIXEL FIGHTING GAME', W / 2, 152, { color: '#9aa0d8', scale: 1, align: 'center', shadow: '#000' });
+    drawText(ctx, 'PIXEL FIGHTING ARCADE 3.0', W / 2, 152, { color: '#9aa0d8', scale: 1, align: 'center', shadow: '#000' });
   }
 }

@@ -163,7 +163,12 @@ function makeArt(o) {
  * ------------------------------------------------------------------ */
 function idlePose(art, a) {
   const p = copyPose(art.idle);
-  const bob = Math.sin(a.tick * art.bobSpeed) * art.bob;
+  // KAZE PHANTOM STANCE: posisi tubuh lebih rendah & pedang diarahkan lurus ke depan
+  if (art.id === 'kaze' && a.modeActive) {
+    p.hip[1] += 4; p.chest[0] += 3; p.chest[1] += 4; p.head[0] += 4; p.head[1] += 4;
+    p.hf = [14, -26]; p.hb = [5, -24]; p.ff = [12, 0]; p.fb = [-10, 0]; p.wa = -0.05;
+  }
+  const bob = Math.sin(a.tick * art.bobSpeed * (a.modeActive && art.id === 'kaze' ? 1.35 : 1)) * art.bob;
   for (const k of ['chest', 'head', 'hf', 'hb']) p[k][1] += bob;
   p.hip[1] += bob * 0.4;
   return p;
@@ -171,6 +176,10 @@ function idlePose(art, a) {
 
 function walkPose(art, a) {
   const o = copyPose(art.idle);
+  if (art.id === 'kaze' && a.modeActive) {
+    o.hip[1] += 4; o.chest[0] += 4; o.chest[1] += 4; o.head[0] += 5; o.head[1] += 4;
+    o.hf = [14, -26]; o.hb = [4, -24]; o.wa = -0.06;
+  }
   const ph = a.tick * 0.3 * (a.walkDir || 1);
   const sw = Math.sin(ph), cw = Math.cos(ph);
   o.ff = [art.idle.ff[0] + 7 * sw, -Math.max(0, cw) * 4];
@@ -227,6 +236,70 @@ export function computePose(art, a) {
     case STATE.ATTACK: p = attackPose(art, a); break;
     case STATE.LANDING: p = mix(art.idle, art.crouch, 0.6); break;
     case STATE.PHANTOM_FEINT: p = mix(art.dashB, art.idle, clamp(a.frame / 12, 0, 1)); break;
+    case STATE.MODE_ACTIVATE: {
+      // Animasi aktivasi Character Mode singkat & berwibawa tiap karakter
+      const k = ease(clamp(a.frame / 10, 0, 1));
+      const drawP = art.id === 'kaze'
+        ? over(art.crouch, { hip: [0, -17], chest: [4, -29], head: [6, -37], hf: [15, -26], hb: [5, -25], wa: -0.05 })
+        : art.id === 'volt'
+        ? over(art.idle, { hip: [0, -18], chest: [0, -31], head: [1, -39], hf: [12, -46], hb: [-8, -44], ff: [12, 0], fb: [-10, 0] })
+        : art.id === 'sora'
+        ? over(art.idle, { hip: [0, -23], chest: [-2, -36], head: [-1, -44], hf: [14, -44], hb: [-10, -40], ff: [10, -3], fb: [-9, 0] })
+        : over(art.idle, { hip: [0, -19], chest: [-2, -33], head: [-1, -41], hf: [-8, -42], hb: [14, -40], ff: [12, 0], fb: [-11, 0] });
+      p = mix(art.idle, drawP, k);
+      break;
+    }
+    case STATE.MODE_EXIT: {
+      p = mix(art.crouch, art.idle, ease(clamp(a.frame / 10, 0, 1)));
+      break;
+    }
+    case STATE.PHANTOM_STEP: {
+      // Kaze melesat rendah dengan pedang ditarik ke belakang meninggalkan afterimage
+      p = over(art.dashF, { hip: [4, -15], chest: [14, -23], head: [19, -29], hf: [-6, -24], hb: [9, -26], ff: [15, -1], fb: [-11, -5], wa: 2.75 });
+      break;
+    }
+    case STATE.AIR_DASH: {
+      // Sora Air Dash horizontal ramping di udara
+      p = over(art.jumpUp, { hip: [2, -24], chest: [12, -30], head: [17, -33], hf: [17, -28], hb: [-9, -32], ff: [-8, -16], fb: [-14, -12] });
+      break;
+    }
+    case STATE.FINISHER: {
+      // Koreografi animasi Cinematic Finisher unik tiap karakter
+      const f = a.finisherFrame || 0;
+      const fid = a.finisherId || art.id;
+      const base = copyPose(art.idle);
+      if (fid === 'kaze') {
+        const drawBack = over(base, { hip: [-2, -16], chest: [2, -28], head: [4, -36], hf: [-10, -24], hb: [6, -28], wa: 2.85 });
+        const blitz = over(art.dashF, { hip: [5, -15], chest: [16, -22], head: [21, -28], hf: [-8, -24], hb: [12, -26], wa: 2.9 });
+        const sheathe = over(base, { hip: [0, -20], chest: [-2, -34], head: [-3, -42], hf: [4, -26], hb: [-4, -26], wa: -2.4 });
+        const snap = over(base, { hip: [2, -21], chest: [6, -34], head: [8, -42], hf: [22, -36], hb: [-6, -28], wa: -0.45 });
+        p = f < 18 ? mix(base, drawBack, ease(f / 17))
+          : f < 32 ? blitz
+          : f < 46 ? sheathe
+          : mix(snap, base, ease(clamp((f - 46) / 24, 0, 1)));
+      } else if (fid === 'volt') {
+        const clench = over(base, { hip: [-3, -16], chest: [-6, -28], head: [-5, -36], hf: [-12, -28], hb: [10, -34], ff: [12, 0], fb: [-11, 0] });
+        const godPunch = over(base, { hip: [6, -19], chest: [15, -30], head: [18, -37], hf: [31, -33], hb: [-8, -28], ff: [18, 0], fb: [-11, 0], stretch: true });
+        p = f < 26 ? mix(base, clench, ease(f / 25))
+          : f < 40 ? mix(clench, godPunch, clamp((f - 26) / 14, 0, 1))
+          : mix(godPunch, base, ease(clamp((f - 48) / 24, 0, 1)));
+        if (f < 26) { const j = (f % 4 < 2) ? 0.8 : -0.8; p.chest[0] += j; p.hf[0] += j; }
+      } else if (fid === 'sora') {
+        const ascend = over(art.jumpUp, { hip: [0, -24], chest: [4, -36], head: [5, -44], hf: [-8, -44], hb: [10, -40], ff: [14, -12], fb: [-8, -6] });
+        const spin = over(base, { hip: [0, -22], chest: [0, -34], head: [0, -42], ff: [24, -22], fb: [-20, -26], hf: [8, -36], hb: [-8, -34], rot: (f - 22) * 0.65 });
+        const moonfall = over(base, { hip: [4, -20], chest: [-7, -30], head: [-10, -37], ff: [30, -38], fb: [-8, 0], hf: [-8, -28], hb: [12, -34] });
+        p = f < 22 ? ascend : f < 46 ? spin : mix(moonfall, base, ease(clamp((f - 52) / 22, 0, 1)));
+      } else {
+        // TITAN-X REACTOR ANNIHILATION
+        const lock = over(base, { hip: [-2, -19], chest: [-7, -33], head: [-7, -41], hf: [-8, -50], hb: [8, -42], ff: [10, 0], fb: [-12, 0] });
+        const smash = over(base, { hip: [7, -18], chest: [15, -28], head: [17, -36], hf: [48, -30], hb: [20, -32], ff: [18, 0], fb: [-11, 0], stretch: true });
+        p = f < 34 ? mix(base, lock, ease(f / 33))
+          : f < 48 ? mix(lock, smash, clamp((f - 34) / 14, 0, 1))
+          : mix(smash, base, ease(clamp((f - 56) / 24, 0, 1)));
+        if (f < 34) { const j = (f % 4 < 2) ? 0.7 : -0.7; p.chest[0] += j; }
+      }
+      break;
+    }
     case STATE.THROW_HOLD: {
       // Pose bantingan unik per karakter tersinkron dengan throwProg (0..1)
       const tp = clamp(a.throwProg || 0, 0, 1);
@@ -300,7 +373,16 @@ export function computePose(art, a) {
       break;
     }
     case STATE.KNOCKDOWN: {
-      p = a.onGround ? copyPose(art.ko) : mix(art.hit, art.ko, 0.7);
+      if (!a.onGround) {
+        // Jatuh melayang secara natural sesuai kecepatan jatuh (vy)
+        const fallK = clamp((a.vy + 4) / 10, 0.25, 0.95);
+        p = mix(art.hit, art.ko, fallK);
+      } else if (a.kdTimer > 0 && a.kdTimer <= 10) {
+        // Transisi bangkit halus pada 10 frame terakhir knockdown
+        p = mix(art.ko, art.crouch, ease(1 - a.kdTimer / 10));
+      } else {
+        p = copyPose(art.ko);
+      }
       break;
     }
     case STATE.TECH_ROLL: {
@@ -336,17 +418,36 @@ export function computePose(art, a) {
       break;
     }
     case STATE.AIR_JUGGLE: {
-      // Korban melayang akibat Launcher: tubuh melengkung dinamis mengikuti kecepatan jatuh (vy)
+      // Korban melayang akibat Launcher: variasi reaksi tubuh tiap hit udara agar tidak kaku
       const fall = clamp((a.vy + 7) / 14, 0, 1);
+      const variant = (a.juggleHitSeq || 0) % 3;
       p = copyPose(art.hit);
-      p.hip = [-2, -22];
-      p.chest = [-7 - fall * 3, -32 + fall * 3];
-      p.head = [-12 - fall * 4, -38 + fall * 5];
-      p.hf = [4, -44 + fall * 8];
-      p.hb = [-10, -40 + fall * 6];
-      p.ff = [10, -10 - (1 - fall) * 5];
-      p.fb = [-2, -6 - (1 - fall) * 4];
-      p.rot = -0.35 - fall * 0.45;
+      if (variant === 1) {
+        // Hit udara ke-2: tubuh terpelintir mundur dengan tangan terlempar ke atas
+        p.hip = [-1, -23];
+        p.chest = [-9 - fall * 2, -31 + fall * 2];
+        p.head = [-14 - fall * 3, -36 + fall * 4];
+        p.hf = [-4, -48 + fall * 6]; p.hb = [9, -42 + fall * 5];
+        p.ff = [12, -14]; p.fb = [2, -4];
+        p.rot = -0.58 - fall * 0.42;
+      } else if (variant === 2) {
+        // Hit udara ke-3: tubuh meringkuk melayang tinggi
+        p.hip = [0, -21];
+        p.chest = [-4 - fall * 3, -30 + fall * 3];
+        p.head = [-8 - fall * 4, -37 + fall * 5];
+        p.hf = [10, -40 + fall * 6]; p.hb = [-8, -36 + fall * 5];
+        p.ff = [6, -15]; p.fb = [-6, -9];
+        p.rot = -0.22 - fall * 0.55;
+      } else {
+        p.hip = [-2, -22];
+        p.chest = [-7 - fall * 3, -32 + fall * 3];
+        p.head = [-12 - fall * 4, -38 + fall * 5];
+        p.hf = [4, -44 + fall * 8];
+        p.hb = [-10, -40 + fall * 6];
+        p.ff = [10, -10 - (1 - fall) * 5];
+        p.fb = [-2, -6 - (1 - fall) * 4];
+        p.rot = -0.35 - fall * 0.45;
+      }
       break;
     }
     case STATE.GUARD_BREAK: {
@@ -360,7 +461,18 @@ export function computePose(art, a) {
     case STATE.HITSTUN: {
       p = copyPose(art.hit);
       if (!a.onGround) { p.ff = [3, -9]; p.fb = [-6, -4]; }
-      if (a.frame < 5) { p.chest[0] -= 2; p.head[0] -= 3; }
+      if (a.lastHitHeavy) {
+        // Reaksi pukulan berat / counter: tubuh terdorong jauh ke belakang
+        const recoil = a.frame < 9 ? 1 - a.frame / 9 : 0.25;
+        p.chest[0] -= 5 * recoil;
+        p.head[0] -= 8 * recoil;
+        p.head[1] += 1.5 * recoil;
+        p.hf = [1, -40]; p.hb = [-8, -34];
+        p.rot = -0.18 * recoil;
+      } else if (a.frame < 5) {
+        // Reaksi pukulan ringan: cepat & tajam
+        p.chest[0] -= 2; p.head[0] -= 3;
+      }
       break;
     }
     case STATE.KO: p = mix(art.hit, art.ko, ease(clamp(a.koFrame / 18, 0, 1))); break;
@@ -538,6 +650,19 @@ const KAZE = makeArt({
         strike: { hf: [18, -42], hb: [11, -34], wa: -0.85, chest: [6, -35], head: [8, -43] },
       },
     },
+    // KAZE — PHANTOM STANCE: Quick Slash (J) & Phantom Thrust (K) & Blade Reversal
+    phantomQuick: {
+      wind: { hip: [0, -17], chest: [2, -29], head: [4, -37], hf: [4, -27], hb: [-4, -25], wa: -1.3 },
+      strike: { hip: [4, -17], chest: [10, -28], head: [12, -36], hf: [22, -27], hb: [-7, -25], ff: [15, 0], fb: [-9, 0], wa: 0.1 },
+    },
+    phantomThrust: {
+      wind: { hip: [-2, -16], chest: [-2, -28], head: [0, -36], hf: [-4, -26], hb: [8, -28], wa: 0.02 },
+      strike: { hip: [6, -16], chest: [15, -26], head: [18, -33], hf: [26, -26], hb: [-8, -25], ff: [18, 0], fb: [-10, 0], wa: 0.0 },
+    },
+    reversal: {
+      wind: { hip: [-2, -19], chest: [-5, -32], head: [-5, -40], hf: [-4, -46], hb: [6, -34], wa: -2.0 },
+      strike: { hip: [5, -20], chest: [11, -31], head: [14, -38], hf: [24, -26], hb: [-8, -28], ff: [16, 0], fb: [-9, 0], wa: 0.4 },
+    },
     // KAZE — RISING CRESCENT (S+U): merendah lalu tebasan pedang vertikal penuh ke atas
     launcher: {
       wind: { hip: [-2, -14], chest: [0, -25], head: [2, -33], hf: [4, -14], hb: [-4, -22], ff: [10, 0], fb: [-10, 0], wa: 1.65 },
@@ -562,7 +687,7 @@ const KAZE = makeArt({
   },
   draw(r, J, pose, a, pal) {
     const t = a.tick;
-    const skin = '#e9b996', cloth = '#1d2a4f', cloth2 = '#2c3d73', pants = '#121a33', hair = '#0b0e1a';
+    const skin = '#e9b996', cloth = pal.cloth || '#1d2a4f', cloth2 = pal.cloth2 || '#2c3d73', pants = pal.pants || '#121a33', hair = pal.hair || '#0b0e1a';
     // Syal cyan panjang yang berkibar (ciri khas siluet Kaze)
     const neck = [J.head[0] - 1.5, J.head[1] + 4.5];
     const fast = a.state === STATE.DASH ? 1.8 : 1;
@@ -599,10 +724,11 @@ const KAZE = makeArt({
     const pommel = [J.hF[0] - dir[0] * 4, J.hF[1] - dir[1] * 4];
     r.line(pommel, J.hF, 3, '#10182e');                                // gagang
     r.line(J.hF, tip, 2, '#e6ffff');                                   // bilah
-    r.glowLine(J.hF, tip, 6, pal.accent, 0.3);
+    r.glowLine(J.hF, tip, a.modeActive ? 8 : 6, pal.accent, a.modeActive ? 0.55 : 0.3);
     const gp = [J.hF[0] + dir[0] * 3, J.hF[1] + dir[1] * 3];
     r.line([gp[0] - dir[1] * 3, gp[1] + dir[0] * 3], [gp[0] + dir[1] * 3, gp[1] - dir[0] * 3], 1, pal.accent, 'f'); // tsuba
     r.dot(J.hF, 3, '#10182e');
+    if (a.modeActive) r.glow(tip, 4, '#b6fbff', 0.45);
     if (a.activeNow && (a.move?.limb === 'sword' || a.moveKey === 'style' || a.moveKey === 'special' || a.moveKey === 'unblock')) r.glow(tip, 5, '#ffffff', 0.6);
   },
 });
@@ -612,6 +738,11 @@ const VOLT = makeArt({
   id: 'volt', s: 1.22, bob: 1.4, bobSpeed: 0.17,
   idle: { hf: [13, -37], hb: [9, -34], chest: [2, -34], head: [4, -42], ff: [9, 0], fb: [-7, 0] },
   attacks: {
+    // VOLT — ELECTRIC REVERSAL (counter setelah Perfect Parry)
+    reversal: {
+      wind: { hip: [-2, -19], chest: [-5, -31], head: [-5, -39], hf: [-8, -30], hb: [10, -34] },
+      strike: { hip: [6, -20], chest: [14, -32], head: [17, -40], hf: [28, -34], hb: [-6, -28], ff: [16, 0], fb: [-9, 0] },
+    },
     // VOLT — THUNDER UPPERCUT (S+U): merendah dalam lalu uppercut listrik melesat tinggi ke atas
     launcher: {
       wind: { hip: [-3, -13], chest: [-1, -24], head: [1, -31], hf: [-4, -14], hb: [10, -28], ff: [11, 0], fb: [-10, 0] },
@@ -642,7 +773,7 @@ const VOLT = makeArt({
   },
   draw(r, J, pose, a, pal) {
     const t = a.tick;
-    const skin = '#d9946b', shirt = '#26263a', pants = '#1f2f66', glove = pal.accent, hl = pal.accent2;
+    const skin = '#d9946b', shirt = pal.cloth || '#26263a', pants = pal.pants || '#1f2f66', hairCol = pal.hair || '#ffd23a', glove = pal.accent, hl = pal.accent2;
     const zap = (p) => { // percikan listrik di sekitar kepalan
       if (r.tint) return;
       const c = r.c;
@@ -655,7 +786,7 @@ const VOLT = makeArt({
       }
       c.restore();
     };
-    const electrified = a.energyFull || a.moveKey === 'special';
+    const electrified = a.energyFull || a.moveKey === 'special' || a.modeActive || a.state === STATE.FINISHER;
     // lengan belakang
     r.limb2(J.shB, J.elB, J.hB, 4, skin);
     r.disc(J.hB, 3.4, glove); r.dot([J.hB[0] + 1, J.hB[1] - 1], 2, hl);
@@ -667,9 +798,9 @@ const VOLT = makeArt({
     r.line([J.hip[0] - 4.5, J.hip[1] - 2], [J.hip[0] + 4.5, J.hip[1] - 2], 2, glove, 'f'); // ikat pinggang
     const cx = J.chest[0], cy = J.chest[1];
     r.dot([cx + 1.5, cy + 1], 2, hl); r.dot([cx - 0.5, cy + 3.5], 2, hl); r.dot([cx + 1.5, cy + 6], 2, hl); // petir di dada
-    // kepala: rambut jabrik kuning
-    for (const [dx, dy] of [[-4, -6], [-1, -8.5], [2.5, -8.5], [5.5, -6]]) r.dot([J.head[0] + dx, J.head[1] + dy], 3, '#ffd23a');
-    r.disc(J.head, 5.5, '#ffd23a');
+    // kepala: rambut jabrik (mengikuti palet aktif)
+    for (const [dx, dy] of [[-4, -6], [-1, -8.5], [2.5, -8.5], [5.5, -6]]) r.dot([J.head[0] + dx, J.head[1] + dy], 3, hairCol);
+    r.disc(J.head, 5.5, hairCol);
     r.disc([J.head[0] + 2, J.head[1] + 1.8], 3.8, skin, false);
     r.line([J.head[0] - 5.5, J.head[1] - 1], [J.head[0] + 5.5, J.head[1] - 1], 2, glove, 'f'); // ikat kepala
     for (let i = 0; i < 6; i++) r.dot([J.head[0] - 6 - i * 2, J.head[1] - 1 + i * 0.7 + Math.sin(t * 0.3 - i) * 1.2], 2, glove);
@@ -691,6 +822,11 @@ const SORA = makeArt({
   arm: [7.5, 7.5], leg: [14, 14],
   idle: { hf: [11, -34], hb: [6, -32], ff: [9, 0], fb: [-8, 0] },
   attacks: {
+    // SORA — MOONSTEP COUNTER (tendangan balasan setelah Dodge/Parry)
+    reversal: {
+      wind: { hip: [-1, -21], chest: [-4, -34], head: [-5, -42], ff: [4, -18], fb: [-8, 0], hf: [10, -34], hb: [-6, -32] },
+      strike: { hip: [5, -22], chest: [-7, -33], head: [-10, -40], ff: [30, -36], fb: [-8, 0], hf: [-8, -28], hb: [12, -36] },
+    },
     // SORA — SKY REAPER (S+U): merendah lalu tendangan berputar vertikal ke atas dengan dorongan maju
     launcher: {
       wind: { hip: [-2, -13], chest: [2, -24], head: [4, -31], hf: [10, -22], hb: [-6, -20], ff: [8, 0], fb: [-10, 0] },
@@ -727,7 +863,7 @@ const SORA = makeArt({
   },
   draw(r, J, pose, a, pal) {
     const t = a.tick;
-    const skin = '#f0c8a8', suit = '#1b1233', suit2 = '#2a1c4f', mask = '#140c26', hair = pal.accent;
+    const skin = '#f0c8a8', suit = pal.cloth || '#1b1233', suit2 = pal.cloth2 || '#2a1c4f', mask = pal.mask || '#140c26', hair = pal.hair || pal.accent;
     const isSpecial = a.moveKey === 'special';
     const kicking = a.activeNow && !isSpecial;
     // kuncir magenta panjang
@@ -759,7 +895,7 @@ const SORA = makeArt({
     r.limb2(J.hpF, J.knF, J.fF, 4, suit);
     r.line(J.knF, J.fF, 2, pal.accent2, 'f');
     r.box(J.fF[0] - 2, J.fF[1] - 3, 7, 3, pal.accent);
-    if (kicking || (isSpecial && a.activeNow)) { r.glow(J.fF, 7, pal.accent, 0.55); if (isSpecial) r.glow(J.fB, 7, pal.accent2, 0.45); }
+    if (kicking || (isSpecial && a.activeNow) || a.modeActive) { r.glow(J.fF, a.modeActive ? 6 : 7, pal.accent, a.modeActive ? 0.35 : 0.55); if (isSpecial || a.modeActive) r.glow(J.fB, 6, pal.accent2, 0.35); }
     // lengan depan
     r.limb2(J.shF, J.elF, J.hF, 3, suit);
     r.dot(J.hF, 3, pal.accent);
@@ -772,6 +908,11 @@ const TITAN = makeArt({
   arm: [10, 10], leg: [12, 12],
   idle: { hip: [0, -20], chest: [1, -33], head: [2, -41], hf: [10, -28], hb: [4, -27], ff: [9, 0], fb: [-8, 0] },
   attacks: {
+    // TITAN-X — IRON COUNTER (balasan setelah Super Armor / Parry)
+    reversal: {
+      wind: { hip: [-3, -20], chest: [-6, -33], head: [-6, -41], hf: [-6, -46], hb: [8, -38] },
+      strike: { hip: [6, -19], chest: [13, -30], head: [15, -38], hf: [42, -32], hb: [-6, -28], ff: [16, 0], fb: [-10, 0], stretch: true },
+    },
     // TITAN-X — HYDRAULIC UPLIFT (S+U): membungkuk mengumpulkan tekanan lalu piston hidrolik menghantam ke atas
     launcher: {
       wind: { hip: [-3, -15], chest: [1, -26], head: [3, -34], hf: [-2, -14], hb: [8, -26], ff: [10, 0], fb: [-11, 0] },
@@ -796,7 +937,7 @@ const TITAN = makeArt({
   },
   draw(r, J, pose, a, pal) {
     const t = a.tick;
-    const steel = '#59657a', steel2 = '#3a4354', dark = '#262c38', red = pal.accent, green = pal.accent2;
+    const steel = pal.steel || '#59657a', steel2 = pal.steel2 || '#3a4354', dark = pal.plate || '#262c38', red = pal.accent, green = pal.accent2;
     const pulse = 0.5 + 0.5 * Math.sin(t * 0.12);
     // lengan belakang
     r.limb2(J.shB, J.elB, J.hB, 6, steel2);
@@ -810,10 +951,12 @@ const TITAN = makeArt({
     r.line(J.hip, J.chest, 13, steel);
     r.line([J.hip[0] - 6, J.hip[1] - 1], [J.hip[0] + 6, J.hip[1] - 1], 4, dark, 'f');
     r.box(J.chest[0] - 6, J.chest[1] + 0, 12, 3, steel2, false);
-    // reaktor plasma hijau di dada
-    r.disc([J.chest[0] + 1.5, J.chest[1] + 4], 3, '#06260f', false);
-    r.dot([J.chest[0] + 1.5, J.chest[1] + 4], 3, green);
-    r.glow([J.chest[0] + 1.5, J.chest[1] + 4], 7 + pulse * 2, green, 0.28);
+    // reaktor plasma di dada (menyala terang merah-hijau saat REACTOR MODE atau FINISHER)
+    const reactorHot = a.modeActive || a.state === STATE.FINISHER;
+    r.disc([J.chest[0] + 1.5, J.chest[1] + 4], reactorHot ? 4 : 3, '#06260f', false);
+    r.dot([J.chest[0] + 1.5, J.chest[1] + 4], reactorHot ? 4 : 3, reactorHot ? red : green);
+    r.glow([J.chest[0] + 1.5, J.chest[1] + 4], (reactorHot ? 12 : 7) + pulse * 3, reactorHot ? red : green, reactorHot ? 0.55 : 0.28);
+    if (reactorHot) r.glow([J.chest[0] + 1.5, J.chest[1] + 4], 6, green, 0.4);
     // knalpot punggung
     r.dot([J.chest[0] - 7, J.chest[1] + 3], 3, green); r.dot([J.chest[0] - 7, J.chest[1] + 7], 3, green);
     r.glow([J.chest[0] - 8, J.chest[1] + 5], 6, green, 0.2);
@@ -894,6 +1037,7 @@ export const ART = { kaze: KAZE, volt: VOLT, sora: SORA, titan: TITAN };
  */
 export function drawFighterSprite(ctx, data, a, opts = {}) {
   const art = ART[data.id];
+  const pal = opts.palette || data.colors;
   const x = opts.x ?? a.x, y = opts.y ?? a.y, facing = opts.facing ?? a.facing;
   const pose = computePose(art, a);
   const J = solve(art, pose);
@@ -901,34 +1045,33 @@ export function drawFighterSprite(ctx, data, a, opts = {}) {
   const rig = new Rig(ctx, x, y, facing, scale, !!opts.flash, opts.tint || null);
   ctx.save();
   if (opts.alpha !== undefined) ctx.globalAlpha = opts.alpha;
-  art.draw(rig, J, pose, a, data.colors);
-  // Bagian tubuh yang menyerang menyala sesuai warna karakter (mengikuti variasi tangan/kaki aktif)
+  art.draw(rig, J, pose, a, pal);
+  // Bagian tubuh yang menyerang menyala sesuai palet warna aktif (mengikuti variasi tangan/kaki)
   if (a.activeNow && a.move && a.move.limb && a.move.limb !== 'sword' && !opts.tint) {
     const al = pose.activeLimb;
     const pt = al === 'hb' ? J.hB : al === 'fb' ? J.fB : (a.move.limb === 'foot' ? J.fF : J.hF);
     const ub = a.moveKey === 'unblock';
     const fin = !!a.sigFinisher;
-    const col = ub ? (a.move.color || data.colors.accent) : data.colors.accent;
+    const col = ub ? pal.accent : pal.accent;
     rig.glow(pt, (ub || fin) ? 10 : 5, col, (ub || fin) ? 0.78 : 0.45);
     rig.dot(pt, (ub || fin) ? 3 : 2, '#ffffff');
   }
-  // Kilau Finisher unik pada Signature Combo (aura penuh pada senjata/tangan/kaki karakter)
+  // Kilau Finisher unik pada Signature Combo (mengikuti warna palet aktif)
   if (a.sigFinisher && !opts.tint) {
-    const col = data.colors.accent;
     if (data.id === 'kaze') {
       const dir = [Math.cos(pose.wa), Math.sin(pose.wa)];
       const tip = [J.hF[0] + dir[0] * 30, J.hF[1] + dir[1] * 30];
-      rig.glowLine(J.hF, tip, 9, '#00f0ff', 0.65);
+      rig.glowLine(J.hF, tip, 9, pal.accent, 0.65);
       rig.glow(tip, 8, '#ffffff', 0.7);
     } else if (data.id === 'volt') {
-      rig.glow(J.hF, 9, '#ffe14a', 0.6);
-      rig.glow(J.hB, 8, '#ffae00', 0.5);
+      rig.glow(J.hF, 9, pal.accent2, 0.6);
+      rig.glow(J.hB, 8, pal.accent, 0.5);
     } else if (data.id === 'sora') {
-      rig.glow(J.fF, 9, '#ff2bd6', 0.65);
-      rig.glow(J.fB, 7, '#c77dff', 0.5);
+      rig.glow(J.fF, 9, pal.accent, 0.65);
+      rig.glow(J.fB, 7, pal.accent2, 0.5);
     } else if (data.id === 'titan') {
-      rig.glow(J.hF, 11, '#ff3b30', 0.65);
-      rig.glow(J.chest, 9, '#39ff88', 0.4);
+      rig.glow(J.hF, 11, pal.accent, 0.65);
+      rig.glow(J.chest, 9, pal.accent2, 0.4);
     }
   }
   ctx.restore();

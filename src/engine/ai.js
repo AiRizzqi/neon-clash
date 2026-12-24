@@ -52,6 +52,8 @@ export const DIFFICULTY = {
     grabUse: 0.08,       // peluang memakai grab saat jarak sangat dekat
     techRoll: 0.10,      // jarang melakukan Tech Roll saat bangkit dari knockdown
     parry: 0.05,         // jarang melakukan Perfect Parry
+    modeUse: 0.14,       // jarang mengaktifkan Mode karakter
+    reversalUse: 0.12,   // jarang memakai Unique Defense Reversal
   },
   normal: {
     label: 'SEDANG',
@@ -79,6 +81,8 @@ export const DIFFICULTY = {
     grabUse: 0.22,
     techRoll: 0.34,      // sesekali melakukan Tech Roll, terutama saat terpojok
     parry: 0.16,         // sesekali melakukan Perfect Parry
+    modeUse: 0.48,       // mengaktifkan Mode ketika situasi cocok
+    reversalUse: 0.42,   // memanfaatkan Unique Defense Reversal secara berkala
   },
   hard: {
     label: 'SUSAH',
@@ -106,6 +110,38 @@ export const DIFFICULTY = {
     grabUse: 0.32,
     techRoll: 0.65,      // lebih sering Tech Roll, tetapi tidak selalu memilih arah sempurna
     parry: 0.34,         // lebih sering Perfect Parry, tetap lewat reaction delay & bisa gagal
+    modeUse: 0.78,       // mengaktifkan Mode secara strategis & menggabungkannya dengan tekanan
+    reversalUse: 0.72,   // sigap memanfaatkan peluang Unique Defense Reversal
+  },
+  // AI khusus Final Boss Arcade & Survival Streak tinggi (ADIL: tanpa bonus damage, tetap punya reaction delay)
+  boss: {
+    label: 'BOSS',
+    think: 9,
+    reaction: 6,
+    block: 0.58,
+    lowRead: 0.66,
+    guardIdle: 0.12,
+    aggro: 0.64,
+    gap: 0.08,
+    dash: 0.42,
+    special: 0.86,
+    jump: 0.06,
+    crouchMix: 0.38,
+    airAttack: 0.10,
+    punish: true,
+    punishChance: 0.52,
+    antiProj: 0.62,
+    unblockUse: 0.72,
+    pressureLimit: 58,
+    antiUnblock: 0.64,
+    comboChance: 0.48,
+    specialCancel: 0.54,
+    throwBreak: 0.46,
+    grabUse: 0.36,
+    techRoll: 0.72,
+    parry: 0.38,
+    modeUse: 0.85,
+    reversalUse: 0.78,
   },
 };
 
@@ -157,13 +193,15 @@ export class AIController {
     this.specialCancelChecked = false; // cek hit-confirm cancel cukup 1x per serangan
     this.techRollDecided = false;      // 1x keputusan Tech Roll per knockdown
     this.parryJitter = 0;              // variasi timing parry AI agar tidak selalu tepat sempurna
+    this.modeCheckCd = 0;              // cooldown cek aktivasi Mode agar AI tidak spam
+    this.reversalChecked = false;      // 1x cek Unique Defense Reversal per jendela
   }
 
   /** Menghasilkan input untuk 1 frame logika. */
   update(world) {
     const me = this.me, en = this.en, cfg = this.cfg;
     this.frame++;
-    const inp = { left: false, right: false, down: false, jump: false, dash: false, punch: false, kick: false, style: false, unblock: false, grab: false, special: false };
+    const inp = { left: false, right: false, down: false, jump: false, dash: false, punch: false, kick: false, style: false, unblock: false, grab: false, special: false, mode: false };
     const dx = en.x - me.x;
     const dist = Math.abs(dx);
     const toward = dx >= 0 ? 1 : -1;
@@ -242,6 +280,49 @@ export class AIController {
       }
     } else {
       this.specialCancelChecked = false;
+    }
+
+    /* ---------- 0e. Unique Defense Reversal (manual input setelah Parry/Dodge/Armor) ---------- */
+    if (me.reversalWindow > 0) {
+      if (free && !this.reversalChecked) {
+        this.reversalChecked = true;
+        const revMove = me.modeCfg?.reversalMove;
+        if (revMove && dist <= reachOf(revMove) + 12 && Math.random() < cfg.reversalUse) {
+          if (me.id === 'sora') inp.kick = true;
+          else if (me.id === 'titan') inp.style = true;
+          else inp.punch = true;
+          return inp;
+        }
+      }
+    } else {
+      this.reversalChecked = false;
+    }
+
+    /* ---------- 0f. Aktivasi Character Mode (tombol T) secara terukur & anti-spam ---------- */
+    if (this.modeCheckCd > 0) this.modeCheckCd--;
+    if (free && !me.modeActive && !me.modeDisabled && me.modeMeter >= 100 && this.modeCheckCd <= 0) {
+      this.modeCheckCd = 45;
+      const safeToActivate = !en.isAttacking() && (dist > 34 || en.state === STATE.KNOCKDOWN || en.state === STATE.HITSTUN);
+      const strategic = cfg.modeUse >= 0.7 ? (safeToActivate && dist < 195) : (cfg.modeUse >= 0.4 ? (safeToActivate && dist < 210) : true);
+      if (strategic && Math.random() < cfg.modeUse) {
+        inp.mode = true;
+        return inp;
+      }
+    }
+
+    /* ---------- 0g. Sora Flow State: Air Dash tambahan (1x per lompatan) & Kick Air-Cancel ---------- */
+    if (me.id === 'sora' && me.modeActive) {
+      if (me.state === STATE.JUMP && !me.airDashUsed && dist > 48 && dist < 120 && Math.random() < cfg.dash * 0.2) {
+        hold(toward);
+        inp.dash = true;
+        return inp;
+      }
+      if (me.isAttacking() && me.hitConnected && (me.moveKey === 'sKick' || me.moveKey === 'style') && me.onGround && Math.random() < cfg.comboChance * 0.35) {
+        this.airPlan = true;
+        inp.jump = true;
+        hold(toward);
+        return inp;
+      }
     }
 
     /* ---------- 1. Serangan udara saat sedang jump-in / mengejar AIR_JUGGLE ---------- */
@@ -497,10 +578,19 @@ export class AIController {
     // Bengong sejenak -> memberi celah (hanya pada level mudah/sedang)
     if (cfg.gap > 0 && Math.random() < cfg.gap) { this.timer += Math.floor(rand(6, 16)); return; }
 
-    // Pemain menangkis jarak sangat dekat -> Grab untuk menembus pertahanan
-    if (this.blockPressure > cfg.pressureLimit * 0.65 && en.onGround && dist <= reachOf(mv.grab) + 4 && Math.random() < cfg.grabUse) {
+    // Pemain menangkis jarak sangat dekat -> Grab untuk menembus pertahanan (Kaze tidak bisa Grab saat Phantom Stance)
+    const canGrabNow = !(me.modeActive && me.modeCfg && me.modeCfg.allowGrab === false);
+    if (canGrabNow && this.blockPressure > cfg.pressureLimit * 0.65 && en.onGround && dist <= reachOf(mv.grab) + 4 && Math.random() < cfg.grabUse) {
       this.press('grab');
       this.blockPressure *= 0.45;
+      return;
+    }
+
+    // Kaze PHANTOM STANCE: sesekali pakai Phantom Step untuk menembus & bertukar sisi
+    if (me.id === 'kaze' && me.modeActive && me.dashCd <= 0 && dist > 38 && dist < 92 && Math.random() < cfg.dash * 0.55) {
+      this.pending = { btn: 'dash', hold: toward };
+      this.plan = 'attack';
+      this.planFrames = 4;
       return;
     }
 
@@ -575,12 +665,16 @@ export class AIController {
     const mv = this.me.data.moves, en = this.en, cm = this.cfg.crouchMix;
     const enGuardingHigh = en.state === STATE.BLOCK && !en.input.down;
     const enRecovering = en.isAttacking() && en.phase() === 'recovery';
+    const canGrab = !(this.me.modeActive && this.me.modeCfg && this.me.modeCfg.allowGrab === false);
+    const overchargeStyle = (this.me.id === 'volt' && this.me.modeActive && en.state === STATE.BLOCK) ? 1.8 : 0;
+    const reactorBonus = (this.me.id === 'titan' && this.me.modeActive) ? 1.4 : 0;
+    const phantomBonus = (this.me.id === 'kaze' && this.me.modeActive) ? 1.5 : 0;
     const options = [
-      ['sPunch', 3.2], ['sKick', 2.4],
+      ['sPunch', 3.2 + phantomBonus], ['sKick', 2.4 + phantomBonus],
       ['cPunch', 3 * cm], ['cKick', (2.2 + (enGuardingHigh ? 5 : 0)) * cm * 2],
-      ['style', 1.7 + (enRecovering ? 3.5 : 0)],
-      ['launcher', (0.7 + (enRecovering ? 1.8 : 0)) * (this.cfg.comboChance > 0.15 ? 1 : 0.3)],
-      ['grab', (en.onGround && en.state === STATE.BLOCK ? 2.6 : 0.6) * this.cfg.grabUse],
+      ['style', 1.7 + (enRecovering ? 3.5 : 0) + overchargeStyle + reactorBonus],
+      ['launcher', (0.7 + (enRecovering ? 1.8 : 0) + reactorBonus * 0.5) * (this.cfg.comboChance > 0.15 ? 1 : 0.3)],
+      ['grab', canGrab ? (en.onGround && en.state === STATE.BLOCK ? 2.6 : 0.6) * this.cfg.grabUse : 0],
     ].filter(([k, w]) => w > 0 && dist <= reachOf(mv[k]));
     const total = options.reduce((s, o) => s + o[1], 0);
     if (!total) return null;

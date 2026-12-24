@@ -286,6 +286,12 @@ export const CHARACTERS = {
     style: 'GAYA PEDANG',
     blurb: 'Ahli pedang presisi. Unggul dalam tipuan Phantom Feint dan tusukan cepat.',
     colors: { accent: '#00f0ff', accent2: '#b6fbff', dark: '#0a1020' },
+    palettes: [
+      { id: 'cyber',   name: 'CYBER CYAN',   accent: '#00f0ff', accent2: '#b6fbff', dark: '#0a1020', cloth: '#1d2a4f', cloth2: '#2c3d73', pants: '#121a33', hair: '#0b0e1a' },
+      { id: 'crimson', name: 'BLOOD RONIN',  accent: '#ff3864', accent2: '#ffb3c6', dark: '#1a0810', cloth: '#3b1526', cloth2: '#5c2038', pants: '#1d0b14', hair: '#16090e' },
+      { id: 'jade',    name: 'EMERALD WIND', accent: '#39ff88', accent2: '#c2ffdc', dark: '#071810', cloth: '#163829', cloth2: '#225940', pants: '#0c2017', hair: '#09140e' },
+      { id: 'gold',    name: 'SHOGUN GOLD',  accent: '#ffd23a', accent2: '#fff4b8', dark: '#1a1406', cloth: '#2b2538', cloth2: '#463a5c', pants: '#171422', hair: '#d8dde8' },
+    ],
 
     // >>> BUFF / NERF KAZE DI SINI <<<
     stats: {
@@ -395,6 +401,12 @@ export const CHARACTERS = {
     style: 'GAYA TINJU',
     blurb: 'Petarung jalanan agresif. Thunder Knuckle memberi bonus energi bila telak.',
     colors: { accent: '#ffae00', accent2: '#fff15a', dark: '#1a1006' },
+    palettes: [
+      { id: 'thunder', name: 'THUNDER GOLD', accent: '#ffae00', accent2: '#fff15a', dark: '#1a1006', cloth: '#26263a', pants: '#1f2f66', hair: '#ffd23a' },
+      { id: 'plasma',  name: 'COBALT SURGE', accent: '#2bd0ff', accent2: '#b8f2ff', dark: '#061420', cloth: '#1a243d', pants: '#141e38', hair: '#6ce5ff' },
+      { id: 'inferno', name: 'CRIMSON FURY', accent: '#ff4733', accent2: '#ffbe85', dark: '#1c0806', cloth: '#2c171c', pants: '#1e1218', hair: '#ff7a33' },
+      { id: 'toxic',   name: 'ACID STRIKE',  accent: '#9eff2b', accent2: '#e2ff9e', dark: '#0e1806', cloth: '#202b20', pants: '#182430', hair: '#b8ff4a' },
+    ],
 
     // >>> BUFF / NERF VOLT DI SINI <<<
     stats: {
@@ -491,6 +503,12 @@ export const CHARACTERS = {
     style: 'GAYA KAKI',
     blurb: 'Penendang akrobatik tercepat. Crescent Sweep menyapu jarak jauh dan menjatuhkan lawan.',
     colors: { accent: '#ff2bd6', accent2: '#c77dff', dark: '#14061a' },
+    palettes: [
+      { id: 'shadow',  name: 'NEON MAGENTA', accent: '#ff2bd6', accent2: '#c77dff', dark: '#14061a', cloth: '#1b1233', cloth2: '#2a1c4f', mask: '#140c26', hair: '#ff2bd6' },
+      { id: 'frost',   name: 'ARCTIC MOON',  accent: '#4de8ff', accent2: '#c8f8ff', dark: '#061620', cloth: '#122638', cloth2: '#1f3e59', mask: '#0b1926', hair: '#7cf2ff' },
+      { id: 'sunset',  name: 'SOLAR FLARE',  accent: '#ff7b29', accent2: '#ffd06b', dark: '#1c0d06', cloth: '#2d1424', cloth2: '#472137', mask: '#1a0b15', hair: '#ff9642' },
+      { id: 'phantom', name: 'SILVER ECLIPSE', accent: '#e0e6ff', accent2: '#9fb4ff', dark: '#10121c', cloth: '#1e202c', cloth2: '#32364a', mask: '#12131c', hair: '#f0f4ff' },
+    ],
 
     // >>> BUFF / NERF SORA DI SINI <<<
     stats: {
@@ -588,6 +606,12 @@ export const CHARACTERS = {
     style: 'GAYA ROBOT',
     blurb: 'Mesin tempur baja. Overload Crusher memiliki Super Armor & Grab terkuat di arena.',
     colors: { accent: '#ff3b30', accent2: '#39ff88', dark: '#10141c' },
+    palettes: [
+      { id: 'reactor', name: 'REACTOR RED',  accent: '#ff3b30', accent2: '#39ff88', dark: '#10141c', steel: '#59657a', steel2: '#3a4354', plate: '#262c38' },
+      { id: 'stealth', name: 'OBSIDIAN OPS', accent: '#00e5ff', accent2: '#ff2bd6', dark: '#090b12', steel: '#3b4254', steel2: '#252a38', plate: '#171a24' },
+      { id: 'hazard',  name: 'HAZARD UNIT',  accent: '#ffb800', accent2: '#00f0ff', dark: '#181408', steel: '#635c4a', steel2: '#423c2f', plate: '#26231c' },
+      { id: 'valkyrie',name: 'TITAN PRIME',  accent: '#c77dff', accent2: '#ffe14a', dark: '#120d1c', steel: '#7a8298', steel2: '#4f566b', plate: '#2b2f3d' },
+    ],
 
     // >>> BUFF / NERF TITAN-X DI SINI <<<
     stats: {
@@ -674,6 +698,14 @@ export const CHARACTERS = {
 
 /** Daftar karakter berurutan (untuk menu pilih karakter). */
 export const CHARACTER_LIST = ['kaze', 'volt', 'sora', 'titan'].map((id) => CHARACTERS[id]);
+
+/** Mengambil palet warna karakter secara aman (default index 0). */
+export function getCharPalette(charOrId, idx = 0) {
+  const c = typeof charOrId === 'string' ? CHARACTERS[charOrId] : charOrId;
+  if (!c || !c.palettes || !c.palettes.length) return c?.colors || { accent: '#00f0ff', accent2: '#ffffff', dark: '#0a1020' };
+  const safe = ((idx % c.palettes.length) + c.palettes.length) % c.palettes.length;
+  return c.palettes[safe];
+}
 
 /**
  * Menghitung nilai bar stat (0..1) untuk menu. Dinormalisasi terhadap nilai

@@ -4,43 +4,124 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <meta name="theme-color" content="#05050c">
-  <meta name="description" content="NEON CLASH - game fighting 2D pixel art berbasis web">
-  <title>NEON CLASH</title>
+  <meta name="description" content="NEON CLASH 3.0 - game fighting 2D pixel art arcade berbasis web">
+  <title>NEON CLASH 3.0</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%2305050c'/%3E%3Crect x='3' y='3' width='4' height='10' fill='%2300f0ff'/%3E%3Crect x='9' y='3' width='4' height='10' fill='%23ff2bd6'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
+  <!-- Rekomendasi landscape di ponsel portrait (bisa ditutup) -->
+  <div id="landscape-banner" class="landscape-banner" hidden>
+    <span>Putar perangkat ke <b>LANDSCAPE</b> untuk pengalaman bertarung terbaik.</span>
+    <button id="btn-landscape-ok" class="tool">OK</button>
+  </div>
+
+  <!-- Toast popup Achievement -->
+  <div id="ach-toast" class="ach-toast" aria-live="polite" hidden></div>
+
   <main id="app">
 
     <!-- ============ 1. LAYAR JUDUL ============ -->
     <section id="screen-title" class="screen active" aria-label="Layar judul">
       <canvas id="titleCanvas" width="480" height="270"></canvas>
       <div class="title-ui">
-        <button id="btn-start" class="btn btn-primary btn-big" data-nav>MULAI (1P VS AI)</button>
-        <div class="title-sub-btns">
-          <button id="btn-training" class="btn btn-ghost" data-nav>TRAINING MODE</button>
-          <button id="btn-controls" class="btn btn-ghost" data-nav>KONTROL</button>
+        <div class="title-modes">
+          <button id="btn-start" class="btn btn-primary" data-nav>1P VS AI</button>
+          <button id="btn-pvp" class="btn btn-pvp" data-nav>2P LOCAL (PVP)</button>
+          <button id="btn-arcade" class="btn btn-arcade" data-nav>ARCADE</button>
+          <button id="btn-survival" class="btn btn-survival" data-nav>SURVIVAL</button>
+          <button id="btn-training" class="btn btn-ghost" data-nav>TRAINING 2.0</button>
         </div>
-        <p class="hint">Desktop: keyboard &nbsp;|&nbsp; HP/tablet: tombol sentuh muncul otomatis</p>
+        <div class="title-sub-btns">
+          <button id="btn-arcade-resume" class="btn btn-arcade" data-nav hidden>LANJUT ARCADE</button>
+          <button id="btn-achievements" class="btn btn-ghost" data-nav>ACHIEVEMENTS</button>
+          <button id="btn-controls" class="btn btn-ghost" data-nav>KONTROL &amp; OPSI</button>
+        </div>
+        <p class="hint">1P/2P Keyboard &amp; Gamepad &nbsp;|&nbsp; HP/tablet: tombol sentuh otomatis</p>
       </div>
+
+      <!-- Modal Kontrol, Remapping P1/P2, Gamepad & Opsi Mobile -->
       <div id="controls-modal" class="modal" hidden>
-        <div class="modal-card">
-          <h3>KONTROL</h3>
-          <table class="keys">
-            <tr><td><kbd>A</kbd> <kbd>D</kbd></td><td>Gerak kiri / kanan</td></tr>
-            <tr><td><kbd>W</kbd></td><td>Lompat</td></tr>
-            <tr><td><kbd>S</kbd></td><td>Jongkok (hindari serangan atas / tangkis serangan bawah)</td></tr>
-            <tr><td><kbd>Shift</kbd></td><td>Dash maju/mundur (<kbd>A/D+Shift</kbd> saat Knockdown = <b>Tech Roll</b>; Kaze: awal Unblockable = Phantom Feint)</td></tr>
-            <tr><td><kbd>J</kbd></td><td>Tinju (berdiri / <kbd>S+J</kbd> jongkok / udara) &amp; <b>Throw Break</b> saat ditangkap</td></tr>
-            <tr><td><kbd>K</kbd></td><td>Tendang (berdiri / <kbd>S+K</kbd> sapuan bawah / udara)</td></tr>
-            <tr><td><kbd>U</kbd></td><td>Serangan Khas / Senjata (<kbd>S+U</kbd> di tanah = <b>Launcher</b> untuk Air Combo)</td></tr>
-            <tr><td><kbd>I</kbd> / <kbd>J+K</kbd></td><td>Unblockable unik karakter (menembus tangkisan / Guard Break)</td></tr>
-            <tr><td><kbd>O</kbd> / <kbd>G</kbd></td><td>Grab / Banting (menembus tangkisan, bisa dibatalkan dengan <kbd>J</kbd>)</td></tr>
-            <tr><td><kbd>L</kbd></td><td>Jurus Spesial (energi 100%)</td></tr>
-            <tr><td>Tahan <b>mundur</b></td><td>Tangkis (kurangi 85% damage; tekan tepat sebelum kena = <b>Perfect Parry</b> 0 damage)</td></tr>
-            <tr><td><kbd>F</kbd> <kbd>H</kbd> <kbd>M</kbd> <kbd>P</kbd></td><td>Layar penuh / Debug hitbox / Mute / Pause</td></tr>
-          </table>
-          <button id="btn-controls-close" class="btn btn-primary">TUTUP</button>
+        <div class="modal-card modal-wide">
+          <h3>KONTROL &amp; PENGATURAN</h3>
+          <div class="tab-bar">
+            <button class="tab-btn on" data-tab="info">PANDUAN</button>
+            <button class="tab-btn" data-tab="remap-p1">REMAP P1</button>
+            <button class="tab-btn" data-tab="remap-p2">REMAP P2</button>
+            <button class="tab-btn" data-tab="options">OPSI &amp; GAMEPAD</button>
+          </div>
+
+          <div id="tab-info" class="tab-pane active">
+            <table class="keys">
+              <tr><td><kbd>A</kbd> <kbd>D</kbd> / <kbd>&larr;</kbd> <kbd>&rarr;</kbd></td><td>Gerak kiri / kanan (P1 / P2)</td></tr>
+              <tr><td><kbd>W</kbd> / <kbd>&uarr;</kbd></td><td>Lompat (P1 / P2)</td></tr>
+              <tr><td><kbd>S</kbd> / <kbd>&darr;</kbd></td><td>Jongkok / tangkis serangan bawah</td></tr>
+              <tr><td><kbd>L-Shift</kbd> / <kbd>R-Shift</kbd></td><td>Dash &amp; <b>Tech Roll</b> (saat Knockdown + Arah)</td></tr>
+              <tr><td><kbd>J</kbd> / <kbd>NUM1</kbd> (<kbd>,</kbd>)</td><td>Tinju (berdiri / <kbd>S+J</kbd> jongkok / udara) &amp; <b>Throw Break</b></td></tr>
+              <tr><td><kbd>K</kbd> / <kbd>NUM2</kbd> (<kbd>.</kbd>)</td><td>Tendang (berdiri / <kbd>S+K</kbd> sapuan bawah / udara)</td></tr>
+              <tr><td><kbd>U</kbd> / <kbd>NUM4</kbd> (<kbd>/</kbd>)</td><td>Serangan Khas (<kbd>S+U</kbd> di tanah = <b>Launcher</b>)</td></tr>
+              <tr><td><kbd>I</kbd> / <kbd>NUM5</kbd> (<kbd>;</kbd>)</td><td>Unblockable unik (atau tekan Tinju+Tendang)</td></tr>
+              <tr><td><kbd>O</kbd> / <kbd>NUM6</kbd> (<kbd>'</kbd>)</td><td>Grab / Banting (P1 juga <kbd>G</kbd>)</td></tr>
+              <tr><td><kbd>T</kbd> / <kbd>NUM0</kbd> (<kbd>]</kbd>)</td><td><b>Character Mode</b> saat Mode Meter 100%</td></tr>
+              <tr><td><kbd>L</kbd> / <kbd>NUM3</kbd> (<kbd>[</kbd>)</td><td>Jurus Spesial + <b>Super Freeze</b> (energi 100%)</td></tr>
+              <tr><td>Tahan <b>mundur</b></td><td>Tangkis (tekan tepat sebelum kena = <b>Perfect Parry</b> 0 dmg)</td></tr>
+              <tr><td><kbd>F</kbd> <kbd>H</kbd> <kbd>M</kbd> <kbd>P</kbd></td><td>Layar penuh / Debug hitbox / Mute / Pause</td></tr>
+            </table>
+          </div>
+
+          <div id="tab-remap-p1" class="tab-pane">
+            <p class="opt-note">Klik aksi lalu tekan tombol keyboard baru untuk <b>Pemain 1</b>. Anti-konflik aktif.</p>
+            <div id="remap-grid-p1" class="remap-grid"></div>
+          </div>
+
+          <div id="tab-remap-p2" class="tab-pane">
+            <p class="opt-note">Klik aksi lalu tekan tombol keyboard baru untuk <b>Pemain 2 (PvP)</b>. Tombol laptop <code>, . / ; ' [ ]</code> juga aktif otomatis.</p>
+            <div id="remap-grid-p2" class="remap-grid"></div>
+          </div>
+
+          <div id="tab-options" class="tab-pane">
+            <div class="opt-list">
+              <div class="opt-row">
+                <span>Ukuran Tombol Sentuh</span>
+                <div class="opt-btns">
+                  <button class="tool opt-size" data-size="sm">KECIL</button>
+                  <button class="tool opt-size" data-size="md">SEDANG</button>
+                  <button class="tool opt-size" data-size="lg">BESAR</button>
+                </div>
+              </div>
+              <div class="opt-row">
+                <span>Getaran (Mobile Vibration)</span>
+                <button id="opt-vib" class="tool on">ON</button>
+              </div>
+              <div class="opt-row">
+                <span>Audio Game</span>
+                <button id="opt-mute" class="tool">SUARA</button>
+              </div>
+              <div class="opt-row">
+                <span>Status Gamepad (2P)</span>
+                <span id="gamepad-status" class="opt-status">Mencari controller...</span>
+              </div>
+              <p class="opt-note">Gamepad Standard: D-Pad/Stick gerak, X=Tinju, A=Tendang, Y=Khas, B=Spesial, LB=Dash, RB=Unblock, LT=Grab, RT=Mode, Start=Pause.</p>
+            </div>
+          </div>
+
+          <p id="remap-msg" class="remap-msg"></p>
+          <div class="modal-foot">
+            <button id="btn-remap-reset" class="btn btn-ghost">RESET DEFAULT</button>
+            <button id="btn-controls-close" class="btn btn-primary">TUTUP</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Modal Galeri Achievement & Statistik Profil Lokal -->
+      <div id="ach-modal" class="modal" hidden>
+        <div class="modal-card modal-wide">
+          <h3>ACHIEVEMENTS &amp; PROFIL</h3>
+          <div id="profile-summary" class="profile-summary"></div>
+          <div id="ach-list" class="ach-grid"></div>
+          <div class="modal-foot">
+            <button id="btn-ach-close" class="btn btn-primary">TUTUP</button>
+          </div>
         </div>
       </div>
     </section>
@@ -66,12 +147,12 @@
     <section id="screen-arena" class="screen" aria-label="Pilih arena">
       <header class="screen-head">
         <button id="arena-back" class="btn btn-ghost" data-nav>&lsaquo; KEMBALI</button>
-        <h2>PILIH ARENA &amp; KESULITAN AI</h2>
+        <h2 id="arena-title">PILIH ARENA &amp; KESULITAN AI</h2>
         <span class="step">3/3</span>
       </header>
       <div class="arena-body">
         <div id="arena-grid" class="arena-grid"></div>
-        <div class="panel diff-panel">
+        <div id="diff-panel" class="panel diff-panel">
           <h3>TINGKAT KESULITAN AI</h3>
           <div id="diff-group" class="diff-group" role="radiogroup"></div>
           <p id="diff-desc" class="diff-desc"></p>
@@ -87,7 +168,26 @@
     <section id="screen-match" class="screen" aria-label="Pertarungan">
       <div id="stage" class="stage">
         <canvas id="game" width="480" height="270"></canvas>
+
+        <!-- Panel Cepat Training Mode 2.0 (ramping, bisa dibuka/tutup tanpa menghalangi arena) -->
+        <div id="training-drawer" class="training-drawer" hidden>
+          <button id="tr-dummy" class="tool" title="Ganti perilaku Dummy">DUM:STAND</button>
+          <button id="tr-infhp" class="tool on" title="Infinite HP">INF HP</button>
+          <button id="tr-infen" class="tool on" title="Infinite Energy">INF ENRG</button>
+          <button id="tr-inf" class="tool" title="Infinite Mode Meter">INF MTR</button>
+          <button id="tr-mode" class="tool on" title="Character Mode ON/OFF">MODE:ON</button>
+          <button id="tr-pos" class="tool" title="Reset posisi kedua karakter">RST POS</button>
+          <button id="tr-step" class="tool" title="Maju tepat 1 frame (Frame Step)">STEP +1F</button>
+          <button id="tr-resume" class="tool" title="Lanjutkan dari Frame Step" hidden>PLAY</button>
+          <button id="tr-slow" class="tool" title="Kecepatan Slow Motion">SPD:1X</button>
+          <button id="tr-fin" class="tool" title="Preview Cinematic Finisher">FINISHER</button>
+          <button id="tr-cam" class="tool on" title="Dynamic Camera ON/OFF">CAM:ON</button>
+          <button id="tr-vfx" class="tool" title="Intensitas VFX">VFX:NORM</button>
+          <button id="tr-rst" class="tool" title="Reset catatan damage">RST DMG</button>
+        </div>
+
         <div class="match-tools">
+          <button id="btn-tr-toggle" class="tool" title="Panel pengaturan Training 2.0" hidden>TRAINING</button>
           <button id="btn-full" class="tool" title="Layar penuh (F)">FULL</button>
           <button id="btn-mute" class="tool" title="Mute / Unmute (M)">SUARA</button>
           <button id="btn-debug" class="tool" title="Debug hitbox (H)">DBG</button>
@@ -112,19 +212,29 @@
           <button class="act act-grab" data-act="grab">GRAB</button>
           <button class="act act-style" data-act="style">STYLE</button>
           <button class="act act-unblock" data-act="unblock">UNBLK</button>
+          <button class="act act-mode" data-act="mode">MODE</button>
           <button class="act act-special" data-act="special">SPEC</button>
         </div>
       </div>
     </section>
 
-    <!-- ============ 5. HASIL ============ -->
+    <!-- ============ 5. HASIL, ARCADE ENDING & STATISTIK ============ -->
     <section id="screen-result" class="screen" aria-label="Hasil pertandingan">
       <div class="result-card">
-        <p class="result-label">HASIL PERTANDINGAN</p>
-        <canvas id="result-canvas" width="120" height="100"></canvas>
-        <h2 id="result-title">KAZE MENANG!</h2>
-        <p id="result-score" class="result-score">RONDE 2 - 0</p>
-        <div class="result-actions">
+        <p id="result-label" class="result-label">HASIL PERTANDINGAN</p>
+        <div class="result-top">
+          <canvas id="result-canvas" width="120" height="100"></canvas>
+          <div class="result-meta">
+            <h2 id="result-title">KAZE MENANG!</h2>
+            <p id="result-score" class="result-score">RONDE 2 - 0</p>
+            <p id="result-extra" class="result-extra" hidden></p>
+          </div>
+        </div>
+        <div id="result-ending" class="result-ending" hidden></div>
+        <div id="result-stats" class="result-stats"></div>
+        <div id="result-actions" class="result-actions">
+          <button id="btn-next-stage" class="btn btn-primary" data-nav hidden>LANJUT</button>
+          <button id="btn-continue" class="btn btn-arcade" data-nav hidden>CONTINUE</button>
           <button id="btn-rematch" class="btn btn-primary" data-nav>TANDING ULANG</button>
           <button id="btn-change" class="btn btn-ghost" data-nav>GANTI KARAKTER</button>
           <button id="btn-menu" class="btn btn-ghost" data-nav>MENU UTAMA</button>

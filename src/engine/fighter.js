@@ -10,7 +10,8 @@
  * Koordinat: X ke kanan, Y ke bawah. `y` fighter = posisi KAKI.
  * ===================================================================== */
 
-import { BALANCE } from '../data/characters.js';
+import { BALANCE, getCharPalette } from '../data/characters.js';
+import { CHARACTER_MODES, MODE_BALANCE, getModeConfig } from './characterModes.js';
 
 /** Konstanta dunia/arena. */
 export const STAGE = {
@@ -39,6 +40,11 @@ export const STATE = {
   AIR_JUGGLE: 'AIR_JUGGLE',               // korban diluncurkan ke udara, bisa disambung air combo (maks 5 hit)
   KNOCKDOWN: 'KNOCKDOWN',                 // terjatuh ke lantai (Crescent Sweep / Throw Impact / akhir juggle)
   TECH_ROLL: 'TECH_ROLL',                 // berguling melewati lawan saat bangkit dari knockdown (24 frame)
+  MODE_ACTIVATE: 'MODE_ACTIVATE',         // animasi aktivasi Character Mode singkat (tombol T)
+  MODE_EXIT: 'MODE_EXIT',                 // recovery keluar stance (mis. Phantom Stance Kaze)
+  PHANTOM_STEP: 'PHANTOM_STEP',           // dash khusus Kaze saat Phantom Stance
+  AIR_DASH: 'AIR_DASH',                   // 1 Air Dash tambahan Sora saat Flow State
+  FINISHER: 'FINISHER',                   // koreografi Cinematic Finisher saat K.O.
   THROW_HOLD: 'THROW_HOLD',               // penyerang menangkap target & membanting
   THROW_BREAK_WINDOW: 'THROW_BREAK_WINDOW', // korban punya 0.20 detik (12 frame) tekan J untuk lepas
   THROWN: 'THROWN',                       // korban sedang dibanting sebelum THROW_IMPACT
@@ -48,14 +54,14 @@ export const STATE = {
 
 const GROUND_FREE = new Set([STATE.IDLE, STATE.WALK, STATE.CROUCH, STATE.BLOCK]);
 const STUN_STATES = new Set([STATE.HITSTUN, STATE.BLOCKSTUN, STATE.GUARD_BREAK]);
-const GRAB_IMMUNE = new Set([STATE.KO, STATE.KNOCKDOWN, STATE.AIR_JUGGLE, STATE.THROW_HOLD, STATE.THROW_BREAK_WINDOW, STATE.THROWN]);
+const GRAB_IMMUNE = new Set([STATE.KO, STATE.KNOCKDOWN, STATE.AIR_JUGGLE, STATE.THROW_HOLD, STATE.THROW_BREAK_WINDOW, STATE.THROWN, STATE.FINISHER]);
 const NORMALS = new Set(['sPunch', 'sKick', 'cPunch', 'cKick']);
-const PRESS_KEYS = ['jump', 'dash', 'punch', 'kick', 'style', 'unblock', 'special', 'grab'];
+const PRESS_KEYS = ['jump', 'dash', 'punch', 'kick', 'style', 'unblock', 'special', 'grab', 'mode'];
 
 /** Peta moveKey -> token langkah Signature Combo (J, K, SK, U, SU). */
 const MOVE_TOKEN = {
-  sPunch: 'J', aPunch: 'J',
-  sKick: 'K', aKick: 'K',
+  sPunch: 'J', aPunch: 'J', phantomQuick: 'J',
+  sKick: 'K', aKick: 'K', phantomThrust: 'K',
   cKick: 'SK',
   style: 'U',
   launcher: 'SU',
@@ -101,7 +107,7 @@ function pickBufferedSigMove(data, chain, buf, down, onGround) {
 /** Input kosong (dipakai saat intro / ronde selesai). */
 export const EMPTY_INPUT = Object.freeze({
   left: false, right: false, down: false, leftPressed: false, rightPressed: false,
-  jump: false, dash: false, punch: false, kick: false, style: false, unblock: false, special: false, grab: false,
+  jump: false, dash: false, punch: false, kick: false, style: false, unblock: false, special: false, grab: false, mode: false,
 });
 
 /** Tes tabrakan dua kotak (AABB). Inilah inti deteksi hitbox vs hurtbox. */
@@ -115,15 +121,27 @@ const clampX = (x) => Math.max(STAGE.wallLeft, Math.min(STAGE.wallRight, x));
  * KELAS FIGHTER
  * ===================================================================== */
 export class Fighter {
-  constructor(data, slot) {
-    this.data = data;     // data karakter dari characters.js
+  constructor(data, slot, paletteIndex = 0) {
+    this.data = data;     // data karakter dari characters.js (tidak dimutasi)
     this.slot = slot;     // 0 = pemain 1, 1 = pemain 2
     this.name = data.name;
+    this.paletteIndex = 0;
+    this.palette = null;
+    this.colors = data.colors;
+    this.setPalette(paletteIndex);
     this.reset(0, 1);
   }
 
-  /** Mengembalikan petarung ke kondisi awal ronde. */
-  reset(x, facing) {
+  /** Menerapkan palet warna alternatif (Palette Swap) tanpa mengubah desain atau stat. */
+  setPalette(idx = 0) {
+    const list = this.data.palettes || [this.data.colors];
+    this.paletteIndex = ((idx % list.length) + list.length) % list.length;
+    this.palette = getCharPalette(this.data, this.paletteIndex);
+    this.colors = this.palette;
+  }
+
+  /** Mengembalikan petarung ke kondisi awal ronde (opsi startHp untuk Survival carry-over). */
+  reset(x, facing, startHp = null) {
     this.x = x;
     this.y = STAGE.floorY;
     this.vx = 0;
@@ -132,10 +150,11 @@ export class Fighter {
     this.onGround = true;
 
     this.maxHp = this.data.stats.hp;
-    this.hp = this.maxHp;
+    this.hp = startHp !== null ? Math.max(1, Math.min(this.maxHp, Math.round(startHp))) : this.maxHp;
     this.hpGhost = this.hp;     // bar kuning yang menyusut perlahan
     this.ghostDelay = 0;
     this.energy = 0;
+    this.lastFrameData = null;  // info frame data terakhir untuk Training Mode 2.0
 
     this.state = STATE.IDLE;
     this.stateFrame = 0;
@@ -184,6 +203,29 @@ export class Fighter {
     this.sigFinisher = false;   // true bila serangan saat ini memicu finisher Signature Combo
     this.sigFinisherFlash = 0;  // durasi kilau finisher pada karakter
     this.cleanHit = false;      // true HANYA bila serangan benar-benar kena (bukan block/parry)
+
+    // Sistem Character Evolution Mode (NEON CLASH 2.0)
+    this.modeCfg = getModeConfig(this.data.id);
+    this.modeMeter = 0;         // 0..100, reset setiap ronde
+    this.modeActive = false;
+    this.modeTimer = 0;
+    this.modeMaxTimer = this.modeCfg.duration;
+    this.modeLag = 0;
+    this.modeDisabled = false;  // opsi Training Mode (ON/OFF)
+    this.reversalWindow = 0;    // jendela input Unique Defense Reversal
+    this.phantomStepFrame = 0;
+    this.phantomStepDir = 1;
+    this.phantomStepDist = 0;
+    this.airDashLeft = 0;
+    this.airDashDir = 1;
+    this.airDashUsed = false;
+    this.dodgeMeterCd = 0;
+    this.recentDodgeTimer = 0;  // jendela singkat setelah dash/air-dash untuk deteksi evade Sora
+    this.finisherId = null;
+    this.finisherFrame = 0;
+    this.lastHitHeavy = false;  // untuk variasi reaksi tubuh light vs heavy hit
+    this.juggleHitSeq = 0;      // variasi reaksi tubuh tiap hit air juggle
+    this.kdTotal = BALANCE.knockdownGroundFrames;
 
     // Sistem Defense & Defense Break
     this.defBreakAmount = 0;    // pengurangan Defense sementara (tidak pernah menumpuk)
@@ -254,11 +296,44 @@ export class Fighter {
     this.throwType = null;
   }
 
-  /** Defense efektif saat ini (tidak pernah negatif). */
+  /** Defense efektif saat ini (termasuk penalti Phantom Stance / bonus Reactor Mode, tidak pernah negatif). */
   effectiveDefense() {
     const base = this.data.stats.defense || 0;
+    const modeDelta = this.modeActive ? (this.modeCfg.defenseDelta || 0) : 0;
     const red = this.defBreakTimer > 0 ? this.defBreakAmount : 0;
-    return Math.max(0, base - red);
+    return Math.max(0, base + modeDelta - red);
+  }
+
+  /** Menambah Mode Meter karakter (dibatasi 0..100, tidak bertambah saat mode sudah aktif). */
+  addModeMeter(amount) {
+    if (amount <= 0 || this.modeActive || this.modeDisabled) return;
+    this.modeMeter = Math.min(MODE_BALANCE.maxMeter, this.modeMeter + amount);
+  }
+
+  /** Mengaktifkan Character Mode eksklusif (tombol T). */
+  activateMode(world) {
+    this.buf.mode = 0;
+    this.modeMeter = 0;
+    this.modeActive = true;
+    this.modeTimer = this.modeCfg.duration;
+    this.modeMaxTimer = this.modeCfg.duration;
+    this.modeLag = this.modeCfg.activateFrames;
+    this.vx = 0;
+    this.setState(STATE.MODE_ACTIVATE);
+    world.emit('modeActivate', { fighter: this, mode: this.modeCfg });
+  }
+
+  /** Mengakhiri Character Mode (otomatis saat durasi habis atau manual keluar stance). */
+  exitMode(world, withRecovery = true) {
+    if (!this.modeActive) return;
+    this.modeActive = false;
+    this.modeTimer = 0;
+    world.emit('modeEnd', { fighter: this, mode: this.modeCfg });
+    if (withRecovery && this.modeCfg.exitFrames > 0 && GROUND_FREE.has(this.state)) {
+      this.modeLag = this.modeCfg.exitFrames;
+      this.vx = 0;
+      this.setState(STATE.MODE_EXIT);
+    }
   }
 
   /** Mengaktifkan Defense Break (tidak menumpuk: ambil efek terkuat & jangan perpendek durasi). */
@@ -296,10 +371,17 @@ export class Fighter {
     if (this.sigFinisherFlash > 0) this.sigFinisherFlash--;
     if (this.parryWindow > 0) this.parryWindow--;
     if (this.parryCd > 0) this.parryCd--;
+    if (this.reversalWindow > 0) this.reversalWindow--;
+    if (this.dodgeMeterCd > 0) this.dodgeMeterCd--;
+    if (this.recentDodgeTimer > 0) this.recentDodgeTimer--;
     if (this.dashCd > 0) this.dashCd--;
     if (this.unblockCd > 0) this.unblockCd--;
     if (this.grabCd > 0) this.grabCd--;
     if (this.invuln > 0) this.invuln--;
+    // Timer durasi Character Mode (fixed timestep 60 FPS)
+    if (this.modeActive && this.state !== STATE.FINISHER && this.state !== STATE.KO) {
+      if (--this.modeTimer <= 0) this.exitMode(world, true);
+    }
     if (this.defBreakTimer > 0 && --this.defBreakTimer === 0) {
       this.defBreakAmount = 0;
       this.defBreakMax = 0;
@@ -336,6 +418,19 @@ export class Fighter {
       case STATE.KNOCKDOWN:
         this.updateKnockdown(opp, world);
         break;
+      case STATE.FINISHER:
+        return; // koreografi diatur penuh oleh FinisherDirector
+      case STATE.MODE_ACTIVATE:
+      case STATE.MODE_EXIT:
+        this.vx *= 0.7;
+        if (--this.modeLag <= 0) this.setState(STATE.IDLE);
+        break;
+      case STATE.PHANTOM_STEP:
+        this.updatePhantomStep(opp, world);
+        break;
+      case STATE.AIR_DASH:
+        this.updateAirDash(opp);
+        break;
       case STATE.TECH_ROLL:
         this.updateTechRoll(opp, world);
         break;
@@ -371,7 +466,13 @@ export class Fighter {
   /** Membaca input + mengisi buffer (tombol diingat beberapa frame). */
   readInput(input) {
     const pNow = !!input.punch;
-    this.freshPunch = pNow && !this.prevPunch;
+    // Saat THROW_BREAK_WINDOW, tahan flag freshPunch sampai updateThrowHold() memeriksanya
+    // agar urutan update bergantian P1/P2 tidak pernah melewatkan input Throw Break!
+    if (this.state === STATE.THROW_BREAK_WINDOW) {
+      if (pNow && !this.prevPunch) this.freshPunch = true;
+    } else {
+      this.freshPunch = pNow && !this.prevPunch;
+    }
     this.prevPunch = pNow;
     this.input = input;
     const back = this.facing > 0 ? input.left : input.right;
@@ -427,9 +528,12 @@ export class Fighter {
       this.setStateIf(STATE.BLOCK);
     } else if (dir !== 0) {
       const isBack = dir === -this.facing;
-      this.vx = dir * s.walkSpeed * (isBack ? 0.85 : 1);
+      const modeWalk = this.modeActive ? (this.modeCfg.walkMul || 1) : 1;
+      this.vx = dir * s.walkSpeed * modeWalk * (isBack ? 0.85 : 1);
       this.walkDir = isBack ? -1 : 1;
       this.setStateIf(STATE.WALK);
+      // Flow State Sora: jejak magenta saat meluncur di arena
+      if (this.modeActive && this.data.id === 'sora' && this.tick % 4 === 0) this.pushAfterimage();
     } else {
       this.vx = 0;
       this.setStateIf(STATE.IDLE);
@@ -444,10 +548,26 @@ export class Fighter {
 
   /**
    * Prioritas aksi di tanah:
-   *   Special (L) > Unblockable (I / J+K) > Grab (O / G) > Serangan Khas (U) > Tendang (K) > Tinju (J) > Dash > Lompat
+   *   Mode (T) > Special (L) > Unblockable (I/J+K) > Grab (O/G) > Reversal > Launcher/Style (U) > Kick (K) > Punch (J) > Dash > Jump
    */
   tryActions(world) {
     const b = this.buf, down = this.input.down;
+
+    // --- Aktivasi / keluar Character Mode (tombol T) ---
+    if (b.mode > 0) {
+      if (this.modeActive && this.data.id === 'kaze') {
+        b.mode = 0;
+        this.exitMode(world, true); // Kaze dapat keluar Phantom Stance dengan recovery
+        return true;
+      }
+      if (!this.modeActive && !this.modeDisabled && this.modeMeter >= MODE_BALANCE.maxMeter) {
+        this.activateMode(world);
+        return true;
+      }
+      b.mode = 0;
+      world.emit('deny', { fighter: this });
+    }
+
     if (b.special > 0) {
       if (this.energy >= BALANCE.maxEnergy) { this.startAttack('special', world); return true; }
       b.special = 0;
@@ -459,14 +579,52 @@ export class Fighter {
       if (b.unblock > 0) { b.unblock = 0; world.emit('deny', { fighter: this }); }
     }
     if (b.grab > 0) {
-      if (this.grabCd <= 0) { this.startAttack('grab', world); return true; }
-      b.grab = 0;
+      // Kelemahan Phantom Stance Kaze: tidak dapat melakukan Grab selama stance aktif
+      if (this.modeActive && this.modeCfg.allowGrab === false) {
+        b.grab = 0;
+        world.emit('deny', { fighter: this });
+      } else if (this.grabCd <= 0) {
+        this.startAttack('grab', world);
+        return true;
+      } else {
+        b.grab = 0;
+      }
     }
+
+    // --- Unique Defense Reversal (manual input dalam reversalWindow setelah Parry / Dodge / Armor) ---
+    if (this.reversalWindow > 0 && !down) {
+      const id = this.data.id;
+      const trigRev =
+        (id === 'kaze' && (b.punch > 0 || b.style > 0)) ||
+        (id === 'volt' && (b.punch > 0 || b.style > 0)) ||
+        (id === 'sora' && (b.kick > 0 || b.style > 0)) ||
+        (id === 'titan' && (b.style > 0 || b.punch > 0));
+      if (trigRev) {
+        this.reversalWindow = 0;
+        this.startAttack('reversal', world);
+        return true;
+      }
+    }
+
     // S + U di tanah = Launcher; U berdiri = Serangan Khas (Style)
     if (b.style > 0) { this.startAttack(down ? 'launcher' : 'style', world); return true; }
-    if (b.kick > 0) { this.startAttack(down ? 'cKick' : 'sKick', world); return true; }
-    if (b.punch > 0) { this.startAttack(down ? 'cPunch' : 'sPunch', world); return true; }
-    if (b.dash > 0 && this.dashCd <= 0) { this.startDash(world); return true; }
+    // Saat Kaze berada dalam PHANTOM STANCE: J -> Quick Slash, K -> Phantom Thrust
+    if (b.kick > 0) {
+      const key = down ? 'cKick' : (this.modeActive && this.data.id === 'kaze' ? 'phantomThrust' : 'sKick');
+      this.startAttack(key, world);
+      return true;
+    }
+    if (b.punch > 0) {
+      const key = down ? 'cPunch' : (this.modeActive && this.data.id === 'kaze' ? 'phantomQuick' : 'sPunch');
+      this.startAttack(key, world);
+      return true;
+    }
+    if (b.dash > 0 && this.dashCd <= 0) {
+      // Saat Kaze berada dalam PHANTOM STANCE: Shift -> Phantom Step
+      if (this.modeActive && this.data.id === 'kaze') this.startPhantomStep(world);
+      else this.startDash(world);
+      return true;
+    }
     if (b.jump > 0) {
       const dir = (this.input.right ? 1 : 0) - (this.input.left ? 1 : 0);
       this.jump(dir, world);
@@ -483,6 +641,7 @@ export class Fighter {
     this.onGround = false;
     this.airAttackUsed = false;
     this.airKickUsed = false;
+    this.airDashUsed = false;
     this.setState(STATE.JUMP);
     world.emit('jump', { fighter: this });
   }
@@ -490,9 +649,80 @@ export class Fighter {
   /* ---------------- State: di udara ---------------- */
   updateAir(opp, world) {
     this.faceOpponent(opp);
+    // Flow State Sora: 1 Air Dash tambahan per lompatan (tidak tanpa batas!)
+    if (this.modeActive && this.data.id === 'sora' && !this.airDashUsed && this.buf.dash > 0) {
+      this.startAirDash(world);
+      return;
+    }
     if (this.airAttackUsed) return;
     if (this.buf.kick > 0) this.startAttack('aKick', world);
     else if (this.buf.punch > 0) this.startAttack('aPunch', world);
+  }
+
+  /* ---------------- State: Air Dash (Sora Flow State, maks 1x per lompatan) ---------------- */
+  startAirDash(world) {
+    this.buf.dash = 0;
+    this.airDashUsed = true;
+    this.airDashDir = this.holdBack ? -this.facing : this.facing;
+    this.airDashLeft = MODE_BALANCE.airDashDuration;
+    this.recentDodgeTimer = 18;
+    this.vy = -0.8;
+    this.setState(STATE.AIR_DASH);
+    this.pushAfterimage();
+    world.emit('dash', { fighter: this, back: this.airDashDir !== this.facing, air: true });
+  }
+
+  updateAirDash(opp) {
+    this.faceOpponent(opp);
+    this.vx = this.airDashDir * MODE_BALANCE.airDashSpeed;
+    this.vy = -0.15; // meluncur datar singkat di udara
+    if (this.stateFrame % 2 === 0) this.pushAfterimage();
+    if (--this.airDashLeft <= 0) {
+      this.vx *= 0.45;
+      this.setState(STATE.JUMP);
+    }
+  }
+
+  /* ---------------- State: Phantom Step (Kaze Phantom Stance) ---------------- */
+  startPhantomStep(world) {
+    this.buf.dash = 0;
+    this.phantomStepDir = this.holdBack ? -this.facing : this.facing;
+    this.phantomStepFrame = 0;
+    this.phantomStepDist = 0;
+    this.dashCd = 24;
+    this.invuln = MODE_BALANCE.phantomStepInvuln + 1; // hanya 4 frame awal (bukan invincibility penuh)
+    this.setState(STATE.PHANTOM_STEP);
+    this.pushAfterimage();
+    world.emit('phantomStep', { fighter: this, dir: this.phantomStepDir });
+  }
+
+  /** Fase melewati pushbox lawan pada Phantom Step (frame 2..9). */
+  isPhantomSteppingThrough() {
+    return this.state === STATE.PHANTOM_STEP && this.phantomStepFrame >= 2 && this.phantomStepFrame < 10;
+  }
+
+  updatePhantomStep(opp, world) {
+    const total = MODE_BALANCE.phantomStepDuration; // 14 frame (2 start, 8 step, 4 recovery)
+    const f = this.phantomStepFrame;
+    if (f < 2) {
+      this.vx = 0;
+    } else if (f < 10) {
+      const remain = Math.max(0, MODE_BALANCE.phantomStepDist - this.phantomStepDist);
+      const step = Math.min(MODE_BALANCE.phantomStepDist / 8, remain);
+      this.vx = this.phantomStepDir * step;
+      this.phantomStepDist += step;
+      if (f % 2 === 0) this.pushAfterimage();
+    } else {
+      // Recovery 4 frame jika gagal / selesai
+      this.vx = 0;
+      this.faceOpponent(opp);
+    }
+    this.phantomStepFrame++;
+    if (this.phantomStepFrame >= total) {
+      this.vx = 0;
+      this.faceOpponent(opp);
+      this.setState(STATE.IDLE);
+    }
   }
 
   /* ---------------- State: dash ---------------- */
@@ -502,6 +732,7 @@ export class Fighter {
     this.dashDir = this.holdBack ? -this.facing : this.facing;
     this.dashLeft = s.dashFrames;
     this.dashCd = s.dashFrames + s.dashCooldown;
+    this.recentDodgeTimer = s.dashFrames + 8;
     if (this.dashDir !== this.facing) this.invuln = BALANCE.backDashInvuln;
     this.setState(STATE.DASH);
     this.pushAfterimage();
@@ -511,7 +742,8 @@ export class Fighter {
   updateDash() {
     const s = this.data.stats;
     const isBack = this.dashDir !== this.facing;
-    this.vx = this.dashDir * s.dashSpeed * (isBack ? 0.85 : 1);
+    const modeMul = this.modeActive ? (this.modeCfg.dashMul || 1) : 1;
+    this.vx = this.dashDir * s.dashSpeed * modeMul * (isBack ? 0.85 : 1);
     if (this.stateFrame % 2 === 0) this.pushAfterimage();
     if (--this.dashLeft <= 0) {
       this.vx *= 0.3;
@@ -540,6 +772,7 @@ export class Fighter {
     this.techRollUsed = false; // reset izin Tech Roll untuk knockdown baru ini
     this.setState(STATE.KNOCKDOWN);
     this.kdTimer = groundFrames;
+    this.kdTotal = groundFrames;
     this.vx = dir * kb;
     this.vy = vy;
     this.onGround = false;
@@ -611,6 +844,8 @@ export class Fighter {
     // +1 karena invuln-- berjalan di awal update() -> tepat 12 frame aktif (f = 0..11) kebal, f = 12..23 rentan
     this.invuln = BALANCE.techRollInvuln + 1;
     this.setState(STATE.TECH_ROLL);
+    // Sora Flow Meter bertambah saat berhasil melakukan Tech Roll
+    if (this.data.id === 'sora') this.addModeMeter(this.modeCfg.meterGain.techRoll || 0);
     world.emit('techRollStart', { fighter: this, dir });
   }
 
@@ -683,6 +918,7 @@ export class Fighter {
     opp.throwTimer = BALANCE.throwBreakWindow;
     opp.throwTotal = BALANCE.throwBreakWindow;
     opp.throwProg = 0;
+    opp.freshPunch = false;
     opp.setState(STATE.THROW_BREAK_WINDOW);
 
     // Posisikan target tepat di depan penyerang (tetap di dalam dinding arena)
@@ -872,6 +1108,8 @@ export class Fighter {
       opp.comboTaken++;
       opp.energy = Math.min(BALANCE.maxEnergy, opp.energy + dmg * BALANCE.energyOnHurtRatio);
       this.energy = Math.min(BALANCE.maxEnergy, this.energy + m.energyGain);
+      // Titan-X Reactor Meter bertambah ketika Grab berhasil
+      if (this.data.id === 'titan') this.addModeMeter(this.modeCfg.meterGain.grabSuccess || 0);
       this.comboHits = opp.comboTaken;
       this.comboTimer = 80;
       world.hitstop = Math.max(world.hitstop, m.hitstop);
@@ -895,11 +1133,21 @@ export class Fighter {
     }
   }
 
+  /** Mengambil definisi jurus (termasuk jurus Phantom Stance & Unique Defense Reversal). */
+  getMoveDef(key) {
+    if (key === 'reversal') return this.modeCfg.reversalMove;
+    if (key === 'phantomQuick') return this.modeCfg.stanceMoves?.sPunch || this.data.moves.sPunch;
+    if (key === 'phantomThrust') return this.modeCfg.stanceMoves?.sKick || this.data.moves.sKick;
+    return this.data.moves[key];
+  }
+
   /* ---------------- State: menyerang ---------------- */
   startAttack(key, world, fromSigCancel = false) {
-    const m = this.data.moves[key];
-    const used = key.endsWith('Punch') ? ['punch'] : key.endsWith('Kick') ? ['kick']
+    const m = this.getMoveDef(key);
+    const used = (key.endsWith('Punch') || key === 'phantomQuick') ? ['punch']
+      : (key.endsWith('Kick') || key === 'phantomThrust') ? ['kick']
       : key === 'launcher' ? ['style']
+      : key === 'reversal' ? ['punch', 'kick', 'style']
       : key === 'unblock' ? ['unblock', 'punch', 'kick'] : [key];
     for (const k of used) this.buf[k] = 0;
     if (key === 'aPunch' || key === 'aKick') this.airAttackUsed = true;
@@ -910,7 +1158,20 @@ export class Fighter {
     this.sigActiveStep = fromSigCancel;
     this.attackSeq++;
     this.attackAlt = this.attackSeq % 2; // variasi gerakan bergantian agar tidak monoton
-    this.armorHitsLeft = m.armorHits || 0;
+    // Simpan snapshot frame data untuk panel Training Mode 2.0 (hanya baca, tidak mengubah mekanik)
+    const onHitAdv = (m.hitstun || 0) - ((m.activeFrames || 1) + (m.recoveryFrames || 0) - 1);
+    const onBlockAdv = (m.blockstun || 0) - ((m.activeFrames || 1) + (m.recoveryFrames || 0) - 1);
+    this.lastFrameData = {
+      name: m.name || m.label || key.toUpperCase(),
+      startup: m.startupFrames || 0,
+      active: m.activeFrames || 0,
+      recovery: m.recoveryFrames || 0,
+      onHit: onHitAdv,
+      onBlock: onBlockAdv,
+    };
+    // Armor terbatas: Overload Crusher Titan-X ATAU serangan piston (style/launcher) saat Reactor Mode aktif
+    const reactorPistonArmor = this.modeActive && this.data.id === 'titan' && (key === 'style' || key === 'launcher');
+    this.armorHitsLeft = m.armorHits || (reactorPistonArmor ? (this.modeCfg.pistonArmorHits || 1) : 0);
     this.setState(STATE.ATTACK);
 
     // Saat melanjutkan Signature Combo lewat hit-confirm cancel (bukan berdiri sendiri),
@@ -929,14 +1190,22 @@ export class Fighter {
       world.emit('unblockCharge', { fighter: this, move: m });
     } else if (key === 'grab') {
       this.grabCd = m.cooldown;
+    } else if (key === 'reversal') {
+      world.emit('reversalStart', { fighter: this, move: m });
     }
   }
 
-  /** Apakah Super Armor terbatas (Titan-X) sedang aktif di akhir startup? */
+  /** Apakah Super Armor terbatas (Titan-X) sedang aktif? (Tidak pernah untuk semua serangan.) */
   hasSuperArmor() {
-    return this.isAttacking() && this.moveKey === 'unblock' &&
-      this.armorHitsLeft > 0 && this.move.armorStart > 0 &&
-      this.atkFrame >= this.move.armorStart && this.atkFrame < this.move.startupFrames;
+    if (!this.isAttacking() || this.armorHitsLeft <= 0) return false;
+    if (this.moveKey === 'unblock' && this.move.armorStart > 0) {
+      return this.atkFrame >= this.move.armorStart && this.atkFrame < this.move.startupFrames;
+    }
+    // Reactor Mode Titan-X: armor terbatas hanya pada fase startup style & launcher (bukan Grab/Unblockable)
+    if (this.modeActive && this.data.id === 'titan' && (this.moveKey === 'style' || this.moveKey === 'launcher')) {
+      return this.atkFrame >= 4 && this.atkFrame < this.move.startupFrames;
+    }
+    return false;
   }
 
   /**
@@ -975,6 +1244,8 @@ export class Fighter {
       this.vx = -this.facing * 1.4;
       this.setState(STATE.PHANTOM_FEINT);
       this.pushAfterimage();
+      // Kaze Phantom Stance meter bertambah saat Phantom Feint sukses mengecoh di jarak dekat
+      if (opp && Math.abs(opp.x - this.x) < 110) this.addModeMeter(this.modeCfg.meterGain.feint || 0);
       world.emit('feint', { fighter: this });
       return;
     }
@@ -1018,20 +1289,65 @@ export class Fighter {
           world.projectiles.push(p);
           world.emit('projectile', { fighter: this, projectile: p });
         }
-      } else if (this.rehit <= 0 && this.hitsDone < (m.hits || 1) && opp && !opp.isInvulnerable()) {
+      } else if (this.rehit <= 0 && this.hitsDone < (m.hits || 1) && opp) {
         const hb = this.getHitbox(opp);
         const hurt = opp.getHurtbox();
         if (hb && rectsOverlap(hb, hurt)) {
-          const point = overlapCenter(hb, hurt);
-          const isLast = this.hitsDone + 1 >= (m.hits || 1);
-          const outcome = resolveHit(this, opp, m, point, world, this.facing, isLast);
-          this.hitsDone++;
-          this.hitConnected = true;
-          if (outcome === 'hit' || outcome === 'launch') this.cleanHit = true;
-          this.rehit = m.rehit || 999;
-          if (isLast && (m.hits || 1) > 1) this.endActive();
+          if (opp.isInvulnerable()) {
+            // Perfect Dodge Sora: dash mundur invuln tepat menghindari hitbox serangan lawan
+            if (opp.data.id === 'sora' && opp.state === STATE.DASH && opp.dodgeMeterCd <= 0) {
+              opp.dodgeMeterCd = 24;
+              opp.addModeMeter(opp.modeCfg.meterGain.perfectDodge || 0);
+              opp.reversalWindow = MODE_BALANCE.reversalWindow; // buka Moonstep Counter!
+              world.emit('perfectDodge', { defender: opp, attacker: this });
+            }
+          } else {
+            // Cek apakah lawan juga memiliki hitbox melee aktif di frame SAMA persis (Simultaneous Trade adil 0 bias P1/P2)
+            let tradeHit = null;
+            const oppMove = opp.isAttacking() ? opp.move : null;
+            if (oppMove && !oppMove.isGrab && !oppMove.projectile && !this.isInvulnerable() &&
+                opp.rehit <= 0 && opp.hitsDone < (oppMove.hits || 1) &&
+                opp.atkFrame >= oppMove.startupFrames && opp.atkFrame < oppMove.startupFrames + oppMove.activeFrames) {
+              const prevAct = opp.activeNow;
+              opp.activeNow = true;
+              const oppHb = opp.getHitbox(this);
+              opp.activeNow = prevAct;
+              const myHurt = this.getHurtbox();
+              if (oppHb && rectsOverlap(oppHb, myHurt)) {
+                tradeHit = { move: oppMove, point: overlapCenter(oppHb, myHurt), dir: opp.facing };
+              }
+            }
+
+            const point = overlapCenter(hb, hurt);
+            const isLast = this.hitsDone + 1 >= (m.hits || 1);
+            const outcome = resolveHit(this, opp, m, point, world, this.facing, isLast);
+            this.hitsDone++;
+            this.hitConnected = true;
+            if (outcome === 'hit' || outcome === 'launch') this.cleanHit = true;
+            this.rehit = m.rehit || 999;
+            if (isLast && (m.hits || 1) > 1) this.endActive();
+
+            // Selesaikan benturan simultan (Double Trade) bila kedua pemain saling mengenai pada frame yang sama
+            if (tradeHit && !world.finisherActive) {
+              const oppLast = opp.hitsDone + 1 >= (tradeHit.move.hits || 1);
+              const tOut = resolveHit(opp, this, tradeHit.move, tradeHit.point, world, tradeHit.dir, oppLast);
+              opp.hitsDone++;
+              opp.hitConnected = true;
+              if (tOut === 'hit' || tOut === 'launch') opp.cleanHit = true;
+              opp.rehit = tradeHit.move.rehit || 999;
+            }
+          }
         }
       }
+    }
+
+    // Flow State Sora: tendangan (sKick / style) yang kena bersih dapat dilanjutkan lompat ke serangan udara
+    if (this.modeActive && this.data.id === 'sora' && (this.moveKey === 'sKick' || this.moveKey === 'style') &&
+        this.cleanHit && this.onGround && this.buf.jump > 0 && f >= su + ac - 1) {
+      const dir = (this.input.right ? 1 : 0) - (this.input.left ? 1 : 0);
+      this.clearMove();
+      this.jump(dir || this.facing, world);
+      return;
     }
 
     // --- SIGNATURE COMBO HIT-CONFIRM CANCEL (manual + input buffer + anti-infinite) ---
@@ -1063,7 +1379,16 @@ export class Fighter {
 
     this.atkFrame++;
     // Pastikan activeNow langsung mati begitu melewati activeFrames (tanpa hitbox tertinggal di recovery)
-    if (this.atkFrame >= su + ac) this.activeNow = false;
+    if (this.atkFrame >= su + ac) {
+      // Sora mendapat Flow Meter bila berhasil menghindari serangan lawan di jarak dekat tanpa terkena hit
+      if (this.activeNow && !this.hitConnected && opp && opp.data.id === 'sora' && opp.dodgeMeterCd <= 0 &&
+          Math.abs(opp.x - this.x) < 120 && (!opp.onGround || opp.state === STATE.DASH || opp.state === STATE.AIR_DASH || opp.recentDodgeTimer > 0)) {
+        opp.dodgeMeterCd = 24;
+        opp.addModeMeter(opp.modeCfg.meterGain.evadeAttack || 0);
+        if (opp.recentDodgeTimer > 0) opp.reversalWindow = MODE_BALANCE.reversalWindow;
+      }
+      this.activeNow = false;
+    }
     if (this.atkFrame >= total) {
       if (!this.cleanHit) this.resetSigChain(); // serangan meleset/diblok -> putus rantai
       this.clearMove();
@@ -1118,7 +1443,8 @@ export class Fighter {
   }
 
   onLand(impact, world) {
-    if (this.state === STATE.JUMP) {
+    this.airDashUsed = false;
+    if (this.state === STATE.JUMP || this.state === STATE.AIR_DASH) {
       this.vx = 0;
       this.setState(STATE.IDLE);
     } else if (this.state === STATE.AIR_JUGGLE) {
@@ -1200,7 +1526,8 @@ export class Fighter {
 
   isInvulnerable() {
     return this.invuln > 0 || this.state === STATE.KO || this.state === STATE.KNOCKDOWN ||
-      this.state === STATE.THROW_HOLD || this.state === STATE.THROW_BREAK_WINDOW || this.state === STATE.THROWN;
+      this.state === STATE.THROW_HOLD || this.state === STATE.THROW_BREAK_WINDOW ||
+      this.state === STATE.THROWN || this.state === STATE.FINISHER;
   }
 
   /** Sedang dalam posisi menangkis? */
@@ -1258,6 +1585,9 @@ export class Fighter {
     if (STUN_STATES.has(this.state)) return this.stun;
     if (this.state === STATE.AIR_JUGGLE) return this.juggleHits;
     if (this.state === STATE.LANDING || this.state === STATE.PHANTOM_FEINT) return this.landLag;
+    if (this.state === STATE.MODE_ACTIVATE || this.state === STATE.MODE_EXIT) return this.modeLag;
+    if (this.state === STATE.PHANTOM_STEP) return Math.max(0, MODE_BALANCE.phantomStepDuration - this.phantomStepFrame);
+    if (this.state === STATE.AIR_DASH) return this.airDashLeft;
     if (this.state === STATE.KNOCKDOWN) return this.kdTimer;
     if (this.state === STATE.TECH_ROLL) {
       return Math.max(0, BALANCE.techRollStartup + BALANCE.techRollActive + BALANCE.techRollRecovery - this.techRollFrame);
@@ -1273,6 +1603,9 @@ export class Fighter {
     this.juggleHits = 0;
     this.juggleLimitHit = false;
     this.juggleAirFrames = 0;
+    this.modeActive = false;
+    this.modeTimer = 0;
+    this.reversalWindow = 0;
     this.setState(STATE.KO);
     this.koFrame = 0;
     this.vx = dir * 3.2;
@@ -1330,6 +1663,10 @@ export class Fighter {
       state: this.state, frame: this.stateFrame, tick: this.tick,
       atkFrame: this.atkFrame, move: this.move, moveKey: this.moveKey, activeNow: this.activeNow,
       attackAlt: this.attackAlt, sigFinisher: this.sigFinisher,
+      modeActive: this.modeActive, modeId: this.data.id,
+      lastHitHeavy: this.lastHitHeavy, juggleHitSeq: this.juggleHitSeq,
+      kdTimer: this.kdTimer, kdTotal: this.kdTotal,
+      finisherId: this.finisherId, finisherFrame: this.finisherFrame,
       vx: this.vx, vy: this.vy, onGround: this.onGround,
       crouch: this.isCrouching(),
       walkDir: this.walkDir, dashRel: this.dashDir * this.facing,
@@ -1387,9 +1724,13 @@ function overlapCenter(a, b) {
 
 export function resolveHit(attacker, defender, move, point, world, dir, isLast) {
   const heavy = !move.light;
-  const kb = isLast && move.finalKnockback ? move.finalKnockback : move.knockback;
+  let kb = isLast && move.finalKnockback ? move.finalKnockback : move.knockback;
+  // Reactor Mode Titan-X: serangan piston (style/launcher) memiliki knockback lebih kuat
+  if (attacker.modeActive && attacker.data.id === 'titan' && (move.key === 'style' || move.key === 'launcher')) {
+    kb *= attacker.modeCfg.heavyKnockbackMul || 1.22;
+  }
 
-  /* ---- 0. SUPER ARMOR TERBATAS (Titan-X akhir startup Overload Crusher) ----
+  /* ---- 0. SUPER ARMOR TERBATAS (Titan-X akhir startup Overload Crusher / Reactor piston) ----
    * Menahan interupsi dari 1 serangan ringan (damage tetap diterima).
    * TIDAK melindungi dari Grab maupun Unblockable lain. */
   const defMult = 1 - defender.effectiveDefense() / 100;
@@ -1400,6 +1741,11 @@ export function resolveHit(attacker, defender, move, point, world, dir, isLast) 
     defender.hp = Math.max(0, defender.hp - dmg);
     defender.ghostDelay = 20;
     defender.armorFlash = 8;
+    // Titan-X: armor menyerap interupsi -> tambah Reactor Meter & buka Iron Counter!
+    if (defender.data.id === 'titan') {
+      defender.addModeMeter(defender.modeCfg.meterGain.armorAbsorb || 0);
+      defender.reversalWindow = MODE_BALANCE.reversalWindow + 4;
+    }
     attacker.energy = Math.min(BALANCE.maxEnergy, attacker.energy + move.energyGain);
     defender.energy = Math.min(BALANCE.maxEnergy, defender.energy + dmg * BALANCE.energyOnHurtRatio);
     world.hitstop = Math.max(world.hitstop, 4);
@@ -1458,6 +1804,9 @@ export function resolveHit(attacker, defender, move, point, world, dir, isLast) 
     defender.stun = Math.max(BALANCE.parryMinBlockstun, Math.floor(move.blockstun * BALANCE.parryBlockstunRatio));
     defender.vx = dir * kb * 0.25;
     defender.energy = Math.min(BALANCE.maxEnergy, defender.energy + BALANCE.parryEnergyGain);
+    // Perfect Parry mengisi Mode Meter & membuka jendela Unique Defense Reversal
+    defender.addModeMeter(defender.modeCfg.meterGain.perfectParry || 0);
+    defender.reversalWindow = MODE_BALANCE.reversalWindow;
     attacker.resetSigChain(); // Parry memutus rantai Signature Combo
     world.hitstop = Math.max(world.hitstop, BALANCE.parryHitstop);
     world.emit('perfectParry', { attacker, defender, move, point, dir });
@@ -1466,19 +1815,24 @@ export function resolveHit(attacker, defender, move, point, world, dir, isLast) 
 
   /* ---- 2b. DITANGKIS BIASA: damage berkurang 85% (chip), korban terdorong sedikit ---- */
   if (defender.canBlockMove(move)) {
-    const rate = move.light ? 0 : (move.isSpecial ? BALANCE.specialChipRate : BALANCE.chipRate);
+    const overchargeGuard = attacker.modeActive && attacker.data.id === 'volt' && heavy;
+    const baseRate = move.light ? 0 : (move.isSpecial ? BALANCE.specialChipRate : BALANCE.chipRate);
+    const rate = baseRate > 0 ? baseRate + (overchargeGuard ? (attacker.modeCfg.extraGuardChip || 0) : 0) : 0;
     const dmg = rate > 0 ? Math.max(1, Math.round(move.damage * defMult * rate)) : 0;
     defender.hp = Math.max(1, defender.hp - dmg);
     defender.ghostDelay = 20;
     defender.interruptForStun();
     defender.setState(STATE.BLOCKSTUN);
-    defender.stun = move.blockstun;
+    // Overcharge Volt: pukulan berat memberi tekanan guard (blockstun) lebih besar
+    defender.stun = move.blockstun + (overchargeGuard ? (attacker.modeCfg.extraGuardStun || 0) : 0);
     defender.vx = dir * kb * 0.75;
+    // Titan-X Reactor Meter bertambah saat berhasil menahan serangan
+    if (defender.data.id === 'titan') defender.addModeMeter(defender.modeCfg.meterGain.block || 0);
     attacker.energy = Math.min(BALANCE.maxEnergy, attacker.energy + move.energyGain * BALANCE.blockEnergyRatio);
     defender.energy = Math.min(BALANCE.maxEnergy, defender.energy + Math.max(1, dmg) * 0.5);
     attacker.resetSigChain(); // Block memutus rantai Signature Combo (wajib benar-benar kena!)
     world.hitstop = Math.max(world.hitstop, Math.ceil(move.hitstop * 0.6));
-    world.emit('block', { attacker, defender, move, point, dir, damage: dmg });
+    world.emit('block', { attacker, defender, move, point, dir, damage: dmg, overchargeGuard });
     return 'block';
   }
 
@@ -1499,6 +1853,20 @@ export function resolveHit(attacker, defender, move, point, world, dir, isLast) 
   const sigRes = attacker.recordSignatureHit(move, defender);
   const isSigFinisher = !!sigRes;
   const sigTerminal = !!(sigRes && !sigRes.canExtend && !move.isLauncher);
+  defender.lastHitHeavy = heavy || isCounterHit || isSigFinisher;
+
+  // --- Pengisian Character Mode Meter (HANYA dari hit yang berhasil, tidak pernah dari whiff!) ---
+  const mg = attacker.modeCfg.meterGain || {};
+  if (attacker.data.id === 'kaze' || attacker.data.id === 'volt') {
+    attacker.addModeMeter(mg.hit || 0);
+  } else if (attacker.data.id === 'titan' && heavy) {
+    attacker.addModeMeter(mg.heavyHit || 0);
+  }
+  if (isCounterHit) attacker.addModeMeter(mg.counterHit || 0);
+  if (isSigFinisher) attacker.addModeMeter(mg.signatureCombo || 0);
+  if (defender.state === STATE.AIR_JUGGLE && attacker.data.id === 'sora') {
+    attacker.addModeMeter(mg.airJuggleHit || 0);
+  }
 
   if (move.unblockable && move.defBreakAmount > 0 && move.defBreakFrames > 0) {
     defender.applyDefenseBreak(move.defBreakAmount, move.defBreakFrames);
@@ -1521,6 +1889,13 @@ export function resolveHit(attacker, defender, move, point, world, dir, isLast) 
   }
 
   if (defender.hp <= 0) {
+    // Cinematic Finisher: HANYA aktif bila serangan bermakna menyebabkan K.O. & belum ada Finisher aktif
+    const canFinisher = !world.training && !world.finisherActive && attacker.onGround &&
+      (move.isSpecial || move.unblockable || move.isLauncher || move.isReversal || move.key === 'style' || isSigFinisher);
+    if (canFinisher) {
+      world.emit('finisherKO', { attacker, defender, move, point, dir, damage: dmg });
+      return 'hit';
+    }
     defender.startKO(dir);
     world.emit('hit', { attacker, defender, move, point, dir, damage: dmg, heavy, counterHit: isCounterHit });
     world.emit('ko', { loser: defender, winner: attacker, dir });
@@ -1531,6 +1906,7 @@ export function resolveHit(attacker, defender, move, point, world, dir, isLast) 
   if (wasJuggled) {
     // --- AIR JUGGLE LANJUTAN: batas maksimal 5 hit (termasuk Launcher) ---
     defender.juggleHits++;
+    defender.juggleHitSeq++; // variasi animasi reaksi tiap hit udara
     if (defender.juggleHits >= BALANCE.maxJuggleHits || move.knockdown || sigTerminal) {
       defender.juggleLimitHit = true;
       defender.startKnockdown(dir, Math.max(3.6, kb * 0.9), BALANCE.juggleKnockdownFrames, Math.max(defender.vy, -1.6));
@@ -1596,7 +1972,9 @@ export function isThreatened(me, opp, projectiles) {
  */
 export function separateFighters(a, b) {
   if (a.state === STATE.THROW_HOLD || b.state === STATE.THROW_HOLD) return;
+  if (a.state === STATE.FINISHER || b.state === STATE.FINISHER) return;
   if (a.isTechRollingThrough() || b.isTechRollingThrough()) return;
+  if (a.isPhantomSteppingThrough() || b.isPhantomSteppingThrough()) return;
   const ha = a.getHurtbox(), hb = b.getHurtbox();
   const overlapY = a.y > hb.y && b.y > ha.y;
   if (!overlapY) return;

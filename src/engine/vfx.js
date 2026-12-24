@@ -14,11 +14,14 @@
 import { drawText } from './pixelfont.js';
 
 const DEG = Math.PI / 180;
-const MAX_PARTICLES = 700;
+const MAX_PARTICLES = 600;
+const MAX_SLASHES = 64;
+const MAX_RINGS = 28;
 
 export class VFX {
   constructor() {
     this.particles = [];
+    this._pPool = [];      // object pool partikel untuk menekan alokasi memori / GC
     this.slashes = [];
     this.rings = [];
     this.texts = [];       // teks mengambang (mis. GUARD BREAK!)
@@ -27,10 +30,17 @@ export class VFX {
     this.shakeAmp = 0;
     this.shakeFrames = 0;
     this.slow = { remaining: 0, total: 0, scale: 1 };
+    this.intensity = 'normal'; // 'low' | 'normal' | 'high' (dapat diatur di Training Mode)
+  }
+
+  /** Mengatur skala jumlah partikel berdasarkan pengaturan intensitas VFX (selalu dibatasi MAX_PARTICLES). */
+  scaleCount(n) {
+    const mul = this.intensity === 'low' ? 0.5 : (this.intensity === 'high' ? 1.4 : 1);
+    return Math.max(1, Math.round(n * mul));
   }
 
   clear() {
-    this.particles.length = 0;
+    while (this.particles.length) this._pPool.push(this.particles.pop());
     this.slashes.length = 0;
     this.rings.length = 0;
     this.texts.length = 0;
@@ -78,19 +88,28 @@ export class VFX {
     return { x: Math.round((Math.random() * 2 - 1) * a), y: Math.round((Math.random() * 2 - 1) * a) };
   }
 
-  /* ---------------- pembuat efek ---------------- */
+  /* ---------------- pembuat efek (dengan Particle Pooling) ---------------- */
 
   particle(p) {
-    if (this.particles.length > MAX_PARTICLES) this.particles.shift();
-    this.particles.push({
-      x: p.x, y: p.y, vx: p.vx || 0, vy: p.vy || 0, g: p.g || 0, drag: p.drag ?? 0.96,
-      life: p.life, maxLife: p.life, size: p.size || 1, color: p.color, glow: !!p.glow,
-    });
+    let obj;
+    if (this.particles.length >= MAX_PARTICLES) {
+      obj = this.particles.shift();
+    } else if (this._pPool.length > 0) {
+      obj = this._pPool.pop();
+    } else {
+      obj = {};
+    }
+    obj.x = p.x; obj.y = p.y;
+    obj.vx = p.vx || 0; obj.vy = p.vy || 0;
+    obj.g = p.g || 0; obj.drag = p.drag ?? 0.96;
+    obj.life = p.life; obj.maxLife = p.life;
+    obj.size = p.size || 1; obj.color = p.color; obj.glow = !!p.glow;
+    this.particles.push(obj);
   }
 
   /** Percikan piksel saat serangan mengenai. power: 1 = ringan, 2 = berat. */
   hitSparks(x, y, color, power = 1, dir = 1) {
-    const n = 10 + power * 8;
+    const n = this.scaleCount(10 + power * 8);
     for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2;
       const sp = (1 + Math.random() * 3.2) * (0.8 + power * 0.45);
@@ -137,7 +156,8 @@ export class VFX {
 
   /** Ledakan partikel besar (K.O., jurus spesial). */
   explosion(x, y, color, count = 70) {
-    for (let i = 0; i < count; i++) {
+    const n = this.scaleCount(count);
+    for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2;
       const sp = 0.8 + Math.random() * 5;
       this.particle({
@@ -505,6 +525,128 @@ export class VFX {
     }
   }
 
+  /** Efek aktivasi Character Mode + popup nama mode. */
+  modeActivate(x, y, charId, color, modeName) {
+    const n = this.scaleCount(26);
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2;
+      const sp = 1.6 + Math.random() * 3.4;
+      this.particle({
+        x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 0.8, g: -0.02, drag: 0.95,
+        life: 16 + Math.random() * 14, size: i % 3 === 0 ? 3 : 2,
+        color: i % 4 === 0 ? '#ffffff' : color, glow: true,
+      });
+    }
+    this.ring(x, y, color, 5, 44, 18);
+    this.ring(x, y, '#ffffff', 3, 24, 12);
+    this.popup(x, y - 34, modeName + '!', color, 56);
+  }
+
+  /** Partikel aura tipis saat Character Mode aktif (proporsional & tajam). */
+  modeAura(x, y, charId) {
+    if (this.intensity === 'low' && Math.random() < 0.5) return;
+    if (charId === 'kaze') {
+      this.particle({ x: x + (Math.random() - 0.5) * 18, y: y - Math.random() * 44, vx: (Math.random() - 0.5) * 0.6, vy: -0.6 - Math.random() * 0.8, life: 11, size: 1, color: '#b6fbff', glow: true });
+    } else if (charId === 'volt') {
+      this.particle({ x: x + (Math.random() - 0.5) * 20, y: y - 10 - Math.random() * 34, vx: (Math.random() - 0.5) * 1.8, vy: (Math.random() - 0.5) * 1.8, life: 8, size: 2, color: Math.random() < 0.4 ? '#ffffff' : '#ffe14a', glow: true });
+    } else if (charId === 'sora') {
+      this.particle({ x: x + (Math.random() - 0.5) * 16, y: y - 6 - Math.random() * 40, vx: (Math.random() - 0.5) * 0.8, vy: -0.5 - Math.random() * 0.9, life: 12, size: 2, color: Math.random() < 0.5 ? '#ff2bd6' : '#c77dff', glow: true });
+    } else {
+      this.particle({ x: x + (Math.random() - 0.5) * 22, y: y - 18 - Math.random() * 30, vx: (Math.random() - 0.5) * 0.5, vy: -0.4 - Math.random() * 0.7, life: 13, size: 2, color: Math.random() < 0.6 ? '#ff3b30' : '#39ff88', glow: true });
+    }
+  }
+
+  /** Efek visual Perfect Dodge (terutama untuk Sora Flow State). */
+  perfectDodge(x, y, color = '#ff2bd6') {
+    const n = this.scaleCount(16);
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = 1.2 + Math.random() * 3.0;
+      this.particle({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, drag: 0.94, life: 12 + Math.random() * 8, size: 2, color: i % 2 ? '#ffffff' : color, glow: true });
+    }
+    this.ring(x, y, color, 4, 28, 12);
+    this.popup(x, y - 28, 'PERFECT DODGE!', color, 42);
+  }
+
+  /** Adegan VFX klimaks untuk Cinematic Finisher masing-masing karakter. */
+  finisherScene(x, y, dir, stage) {
+    if (stage === 'kaze_dash') {
+      this.slashes.push({ kind: 'line', x: x - dir * 55, y, ang: dir > 0 ? 0 : Math.PI, len: 115, life: 18, maxLife: 18, color: '#00f0ff', w: 3 });
+      this.slash(x, y, dir, { r: 44, from: -20, to: 20, w: 6, color: '#b6fbff', life: 16 });
+    } else if (stage === 'kaze_moon') {
+      // Bulan sabit cyan besar + cross-slash
+      this.slash(x, y - 4, dir, { r: 62, from: -135, to: 115, w: 10, color: '#00f0ff', life: 26 });
+      this.slash(x, y - 4, dir, { r: 48, from: 95, to: -125, w: 7, color: '#b6fbff', life: 22 });
+      this.explosion(x, y, '#00f0ff', 54);
+    } else if (stage === 'volt_god') {
+      // Ledakan petir pixel art masif
+      for (let i = 0; i < 16; i++) {
+        const ang = (i / 16) * Math.PI * 2;
+        this.slashes.push({ kind: 'line', x, y, ang, len: 32 + Math.random() * 28, life: 16, maxLife: 16, color: i % 2 ? '#ffffff' : '#ffe14a', w: 3 });
+      }
+      this.ring(x, y, '#ffe14a', 8, 72, 22);
+      this.explosion(x, y, '#ffe14a', 60);
+    } else if (stage === 'sora_moon') {
+      // Bulan sabit magenta besar + pusaran cahaya
+      this.slash(x, y - 8, dir, { r: 60, from: 130, to: -130, w: 10, color: '#ff2bd6', life: 26 });
+      this.slash(x, y - 8, dir, { r: 42, from: -150, to: 90, w: 6, color: '#c77dff', life: 22 });
+      this.ring(x, y, '#ff2bd6', 6, 66, 22);
+      this.explosion(x, y, '#ff2bd6', 54);
+    } else if (stage === 'titan_reactor') {
+      // Shockwave merah raksasa + semburan debris lantai
+      this.ring(x, y, '#ff3b30', 10, 88, 26);
+      this.ring(x, y, '#39ff88', 6, 62, 20);
+      this.ring(x, y, '#ffffff', 4, 42, 14);
+      this.explosion(x, y, '#ff3b30', 64);
+      this.dust(x, y + 28, 18, 0);
+    }
+  }
+
+  /**
+   * Efek Interaksi Arena (FASE 5 — 100% visual, tanpa damage/fisika lingkungan):
+   *   dojo  + 'heavy'     : kelopak sakura bercahaya berhamburan
+   *   neon  + 'splash'    : percikan air neon saat dash & Tech Roll di lantai basah
+   *   magma + 'knockdown' : bara api beterbangan saat knockdown
+   *   storm + 'land'      : percikan air hujan saat mendarat
+   */
+  arenaImpactFx(arenaId, kind, x, y, dir = 1) {
+    if (arenaId === 'dojo' && kind === 'heavy') {
+      const n = this.scaleCount(16);
+      for (let i = 0; i < n; i++) {
+        const a = -Math.PI + Math.random() * Math.PI;
+        const sp = 0.8 + Math.random() * 2.4;
+        this.particle({
+          x: x + (Math.random() - 0.5) * 28, y: y - 10 - Math.random() * 26,
+          vx: Math.cos(a) * sp + dir * 0.6, vy: Math.sin(a) * sp - 0.4,
+          g: 0.025, drag: 0.97, life: 28 + Math.random() * 24,
+          size: i % 3 === 0 ? 3 : 2, color: i % 2 ? '#ffb3dc' : '#ff7ec0', glow: true,
+        });
+      }
+    } else if ((arenaId === 'neon' && kind === 'splash') || (arenaId === 'storm' && kind === 'land')) {
+      const n = this.scaleCount(kind === 'splash' ? 10 : 8);
+      for (let i = 0; i < n; i++) {
+        this.particle({
+          x: x + (Math.random() - 0.5) * 14, y: y - 1,
+          vx: (Math.random() - 0.5) * 2.2 - dir * 0.8, vy: -(1.2 + Math.random() * 1.8),
+          g: 0.14, drag: 0.95, life: 12 + Math.random() * 8,
+          size: i % 3 === 0 ? 2 : 1,
+          color: arenaId === 'neon' ? (i % 2 ? '#2bd0ff' : '#ff8ce8') : '#b8d0ff',
+          glow: arenaId === 'neon',
+        });
+      }
+    } else if (arenaId === 'magma' && kind === 'knockdown') {
+      const n = this.scaleCount(18);
+      for (let i = 0; i < n; i++) {
+        this.particle({
+          x: x + (Math.random() - 0.5) * 24, y: y - 2,
+          vx: (Math.random() - 0.5) * 2.2, vy: -(1.0 + Math.random() * 2.8),
+          g: -0.02, drag: 0.97, life: 22 + Math.random() * 22,
+          size: i % 3 === 0 ? 2 : 1, color: i % 2 ? '#ffd24a' : '#ff6a00', glow: true,
+        });
+      }
+    }
+  }
+
   /** Teks popup mengambang di atas karakter (mis. GUARD BREAK!, THROW BREAK!). */
   popup(x, y, text, color = '#ffe14a', life = 48) {
     this.texts.push({ x, y, vy: -0.35, text, color, life, maxLife: life });
@@ -517,6 +659,7 @@ export class VFX {
    * @param o     { r: radius, from/to: sudut derajat (0 = lurus ke depan, + = ke bawah), w: tebal, color, life }
    */
   slash(x, y, facing, o) {
+    if (this.slashes.length >= MAX_SLASHES) this.slashes.shift();
     this.slashes.push({
       kind: 'arc', x, y, facing, r: o.r, a0: o.from * DEG, a1: o.to * DEG,
       w: o.w || 5, color: o.color, life: o.life || 12, maxLife: o.life || 12,
@@ -524,23 +667,42 @@ export class VFX {
   }
 
   ring(x, y, color, r0, r1, life) {
+    if (this.rings.length >= MAX_RINGS) this.rings.shift();
     this.rings.push({ x, y, color, r0, r1, life, maxLife: life });
   }
 
-  /* ---------------- update per frame logika ---------------- */
+  /* ---------------- update per frame logika (in-place tanpa alokasi array baru) ---------------- */
   update() {
-    for (const p of this.particles) {
+    let w = 0;
+    for (let i = 0; i < this.particles.length; i++) {
+      const p = this.particles[i];
       p.vx *= p.drag; p.vy = p.vy * p.drag + p.g;
       p.x += p.vx; p.y += p.vy;
-      p.life--;
+      if (--p.life > 0) this.particles[w++] = p;
+      else if (this._pPool.length < MAX_PARTICLES) this._pPool.push(p);
     }
-    this.particles = this.particles.filter((p) => p.life > 0);
-    for (const s of this.slashes) s.life--;
-    this.slashes = this.slashes.filter((s) => s.life > 0);
-    for (const r of this.rings) r.life--;
-    this.rings = this.rings.filter((r) => r.life > 0);
-    for (const tx of this.texts) { tx.y += tx.vy; tx.vy *= 0.94; tx.life--; }
-    this.texts = this.texts.filter((tx) => tx.life > 0);
+    this.particles.length = w;
+
+    w = 0;
+    for (let i = 0; i < this.slashes.length; i++) {
+      if (--this.slashes[i].life > 0) this.slashes[w++] = this.slashes[i];
+    }
+    this.slashes.length = w;
+
+    w = 0;
+    for (let i = 0; i < this.rings.length; i++) {
+      if (--this.rings[i].life > 0) this.rings[w++] = this.rings[i];
+    }
+    this.rings.length = w;
+
+    w = 0;
+    for (let i = 0; i < this.texts.length; i++) {
+      const tx = this.texts[i];
+      tx.y += tx.vy; tx.vy *= 0.94;
+      if (--tx.life > 0) this.texts[w++] = tx;
+    }
+    this.texts.length = w;
+
     if (this.flashAlpha > 0) this.flashAlpha = Math.max(0, this.flashAlpha - 0.045);
     if (this.shakeFrames > 0 && --this.shakeFrames === 0) this.shakeAmp = 0;
   }

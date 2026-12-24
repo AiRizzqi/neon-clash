@@ -302,6 +302,53 @@ export class AudioEngine {
         this.tone({ freq: 880, freq2: 440, type: 'square', dur: 0.1, vol: 0.14 });
         this.tone({ freq: 72, freq2: 34, type: 'sine', dur: 0.26, vol: 0.42 });
       },
+      // Efek suara aktivasi Character Mode unik tiap karakter (NEON CLASH 2.0)
+      modeKaze: () => {
+        this.tone({ freq: 880, freq2: 1760, type: 'triangle', dur: 0.22, vol: 0.16 });
+        this.tone({ freq: 1320, freq2: 2640, type: 'sine', dur: 0.18, vol: 0.12, delay: 0.05 });
+        this.noise({ dur: 0.18, vol: 0.18, type: 'highpass', f1: 3200 });
+      },
+      modeVolt: () => {
+        [330, 523, 784, 1175].forEach((f, i) => this.tone({ freq: f, type: 'square', dur: 0.09, vol: 0.12, delay: i * 0.045 }));
+        this.noise({ dur: 0.26, vol: 0.18, type: 'bandpass', f1: 1800, f2: 4600, q: 2.5 });
+      },
+      modeSora: () => {
+        [523, 659, 987, 1318].forEach((f, i) => this.tone({ freq: f, type: 'triangle', dur: 0.12, vol: 0.14, delay: i * 0.04 }));
+        this.noise({ dur: 0.2, vol: 0.14, type: 'bandpass', f1: 2200, f2: 5200, q: 1.8 });
+      },
+      modeTitan: () => {
+        this.tone({ freq: 65, freq2: 190, type: 'sawtooth', dur: 0.36, vol: 0.24 });
+        this.tone({ freq: 130, freq2: 260, type: 'square', dur: 0.28, vol: 0.14, delay: 0.06 });
+        this.noise({ dur: 0.3, vol: 0.24, type: 'lowpass', f1: 1400, f2: 320 });
+      },
+      perfectDodge: () => {
+        this.tone({ freq: 980, freq2: 1680, type: 'sine', dur: 0.11, vol: 0.15 });
+        this.noise({ dur: 0.08, vol: 0.14, type: 'highpass', f1: 3400 });
+      },
+      reversal: () => {
+        this.tone({ freq: 660, freq2: 1320, type: 'square', dur: 0.1, vol: 0.16 });
+        this.tone({ freq: 1046, dur: 0.09, type: 'triangle', vol: 0.14, delay: 0.03 });
+      },
+      // Efek suara Cinematic Finisher unik tiap karakter
+      finisherKaze: () => {
+        this.tone({ freq: 440, freq2: 2200, type: 'triangle', dur: 0.55, vol: 0.18 });
+        this.tone({ freq: 880, freq2: 440, type: 'sawtooth', dur: 0.45, vol: 0.1, delay: 0.2 });
+        this.noise({ dur: 0.35, vol: 0.2, type: 'highpass', f1: 2800 });
+      },
+      finisherVolt: () => {
+        this.tone({ freq: 140, freq2: 960, type: 'sawtooth', dur: 0.55, vol: 0.2 });
+        [440, 660, 880, 1320, 1760].forEach((f, i) => this.tone({ freq: f, type: 'square', dur: 0.08, vol: 0.11, delay: i * 0.07 }));
+        this.noise({ dur: 0.5, vol: 0.24, type: 'bandpass', f1: 1200, f2: 4800, q: 2 });
+      },
+      finisherSora: () => {
+        [392, 523, 659, 784, 1046, 1318].forEach((f, i) => this.tone({ freq: f, type: 'triangle', dur: 0.14, vol: 0.14, delay: i * 0.06 }));
+        this.tone({ freq: 260, freq2: 1480, type: 'sine', dur: 0.55, vol: 0.14 });
+      },
+      finisherTitan: () => {
+        this.tone({ freq: 55, freq2: 240, type: 'sawtooth', dur: 0.68, vol: 0.28 });
+        this.tone({ freq: 110, freq2: 55, type: 'sine', dur: 0.72, vol: 0.34, delay: 0.1 });
+        this.noise({ dur: 0.6, vol: 0.28, type: 'lowpass', f1: 1800, f2: 200 });
+      },
       dash: () => { this.noise({ dur: 0.14, vol: 0.22, f1: 500, f2: 2800, q: 2 }); },
       jump: () => { this.tone({ freq: 280, freq2: 620, dur: 0.09, vol: 0.1 }); },
       land: () => { this.noise({ dur: 0.05, vol: 0.12, type: 'lowpass', f1: 800 }); },
