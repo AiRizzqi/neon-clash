@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#05050c">
+  <meta name="description" content="NEON CLASH - game fighting 2D pixel art berbasis web">
+  <title>NEON CLASH</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%2305050c'/%3E%3Crect x='3' y='3' width='4' height='10' fill='%2300f0ff'/%3E%3Crect x='9' y='3' width='4' height='10' fill='%23ff2bd6'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="app">
+
+    <!-- ============ 1. LAYAR JUDUL ============ -->
+    <section id="screen-title" class="screen active" aria-label="Layar judul">
+      <canvas id="titleCanvas" width="480" height="270"></canvas>
+      <div class="title-ui">
+        <button id="btn-start" class="btn btn-primary btn-big" data-nav>MULAI (1P VS AI)</button>
+        <button id="btn-controls" class="btn btn-ghost" data-nav>KONTROL</button>
+        <p class="hint">Desktop: keyboard &nbsp;|&nbsp; HP/tablet: tombol sentuh muncul otomatis</p>
+      </div>
+      <div id="controls-modal" class="modal" hidden>
+        <div class="modal-card">
+          <h3>KONTROL</h3>
+          <table class="keys">
+            <tr><td><kbd>A</kbd> <kbd>D</kbd></td><td>Gerak kiri / kanan</td></tr>
+            <tr><td><kbd>W</kbd></td><td>Lompat</td></tr>
+            <tr><td><kbd>S</kbd></td><td>Jongkok (hindari serangan atas / tangkis serangan bawah)</td></tr>
+            <tr><td><kbd>Shift</kbd></td><td>Dash maju/mundur (Kaze: tekan di awal Unblockable = Phantom Feint)</td></tr>
+            <tr><td><kbd>J</kbd></td><td>Tinju (berdiri / <kbd>S+J</kbd> jongkok / udara) &amp; <b>Throw Break</b> saat ditangkap</td></tr>
+            <tr><td><kbd>K</kbd></td><td>Tendang (berdiri / <kbd>S+K</kbd> sapuan bawah / udara)</td></tr>
+            <tr><td><kbd>U</kbd></td><td>Serangan Khas / Senjata</td></tr>
+            <tr><td><kbd>I</kbd> / <kbd>J+K</kbd></td><td>Unblockable unik karakter (menembus tangkisan / Guard Break)</td></tr>
+            <tr><td><kbd>O</kbd> / <kbd>G</kbd></td><td>Grab / Banting (menembus tangkisan, bisa dibatalkan dengan <kbd>J</kbd>)</td></tr>
+            <tr><td><kbd>L</kbd></td><td>Jurus Spesial (energi 100%)</td></tr>
+            <tr><td>Tahan <b>mundur</b></td><td>Tangkis (kurangi 85% damage)</td></tr>
+            <tr><td><kbd>F</kbd> <kbd>H</kbd> <kbd>M</kbd> <kbd>P</kbd></td><td>Layar penuh / Debug hitbox / Mute / Pause</td></tr>
+          </table>
+          <button id="btn-controls-close" class="btn btn-primary">TUTUP</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ 2. PILIH KARAKTER ============ -->
+    <section id="screen-select" class="screen" aria-label="Pilih karakter">
+      <header class="screen-head">
+        <button id="select-back" class="btn btn-ghost" data-nav>&lsaquo; KEMBALI</button>
+        <h2 id="select-title">PILIH KARAKTERMU</h2>
+        <span id="select-step" class="step">1/3</span>
+      </header>
+      <div class="select-body">
+        <div id="char-grid" class="char-grid"></div>
+        <aside id="char-detail" class="panel char-detail"></aside>
+      </div>
+      <footer class="screen-foot">
+        <button id="btn-random" class="btn btn-ghost" data-nav hidden>ACAK LAWAN</button>
+        <button id="btn-confirm" class="btn btn-primary" data-nav>PILIH</button>
+      </footer>
+    </section>
+
+    <!-- ============ 3. PILIH ARENA & KESULITAN ============ -->
+    <section id="screen-arena" class="screen" aria-label="Pilih arena">
+      <header class="screen-head">
+        <button id="arena-back" class="btn btn-ghost" data-nav>&lsaquo; KEMBALI</button>
+        <h2>PILIH ARENA &amp; KESULITAN AI</h2>
+        <span class="step">3/3</span>
+      </header>
+      <div class="arena-body">
+        <div id="arena-grid" class="arena-grid"></div>
+        <div class="panel diff-panel">
+          <h3>TINGKAT KESULITAN AI</h3>
+          <div id="diff-group" class="diff-group" role="radiogroup"></div>
+          <p id="diff-desc" class="diff-desc"></p>
+        </div>
+      </div>
+      <footer class="screen-foot">
+        <div id="matchup" class="matchup"></div>
+        <button id="btn-fight" class="btn btn-primary btn-big" data-nav>BERTARUNG!</button>
+      </footer>
+    </section>
+
+    <!-- ============ 4. PERTARUNGAN ============ -->
+    <section id="screen-match" class="screen" aria-label="Pertarungan">
+      <div id="stage" class="stage">
+        <canvas id="game" width="480" height="270"></canvas>
+        <div class="match-tools">
+          <button id="btn-full" class="tool" title="Layar penuh (F)">FULL</button>
+          <button id="btn-mute" class="tool" title="Mute / Unmute (M)">SUARA</button>
+          <button id="btn-debug" class="tool" title="Debug hitbox (H)">DBG</button>
+          <button id="btn-touch" class="tool" title="Tombol sentuh">SENTUH</button>
+          <button id="btn-pause" class="tool" title="Pause (P)">PAUSE</button>
+          <button id="btn-quit" class="tool tool-danger" title="Keluar ke menu">KELUAR</button>
+        </div>
+      </div>
+
+      <!-- kontrol sentuh: D-pad + tombol aksi -->
+      <div id="touch-controls" class="touch" aria-hidden="true">
+        <div id="dpad" class="dpad">
+          <span class="dp dp-up" data-dir="up">&#9650;</span>
+          <span class="dp dp-left" data-dir="left">&#9664;</span>
+          <span class="dp dp-right" data-dir="right">&#9654;</span>
+          <span class="dp dp-down" data-dir="down">&#9660;</span>
+        </div>
+        <div class="actions">
+          <button class="act act-dash" data-act="dash">DASH</button>
+          <button class="act act-punch" data-act="punch">PUNCH</button>
+          <button class="act act-kick" data-act="kick">KICK</button>
+          <button class="act act-grab" data-act="grab">GRAB</button>
+          <button class="act act-style" data-act="style">STYLE</button>
+          <button class="act act-unblock" data-act="unblock">UNBLK</button>
+          <button class="act act-special" data-act="special">SPEC</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ 5. HASIL ============ -->
+    <section id="screen-result" class="screen" aria-label="Hasil pertandingan">
+      <div class="result-card">
+        <p class="result-label">HASIL PERTANDINGAN</p>
+        <canvas id="result-canvas" width="120" height="100"></canvas>
+        <h2 id="result-title">KAZE MENANG!</h2>
+        <p id="result-score" class="result-score">RONDE 2 - 0</p>
+        <div class="result-actions">
+          <button id="btn-rematch" class="btn btn-primary" data-nav>TANDING ULANG</button>
+          <button id="btn-change" class="btn btn-ghost" data-nav>GANTI KARAKTER</button>
+          <button id="btn-menu" class="btn btn-ghost" data-nav>MENU UTAMA</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <noscript><p class="fatal">NEON CLASH membutuhkan JavaScript.</p></noscript>
+  <div id="fatal" class="fatal" hidden></div>
+
+  <!-- Pemeriksa lingkungan: ES Module tidak bisa dimuat lewat file:// (CORS) -->
+  <script>
+    if (location.protocol === 'file:') {
+      var f = document.getElementById('fatal');
+      f.hidden = false;
+      f.innerHTML = '<b>NEON CLASH harus dijalankan lewat local server.</b><br>Contoh: buka terminal di folder ini lalu jalankan <code>python -m http.server 8000</code>, kemudian buka <code>http://localhost:8000</code>.';
+    }
+    window.addEventListener('error', function (e) {
+      var f = document.getElementById('fatal');
+      if (f && f.hidden && e.message && /module|import|fetch|CORS/i.test(e.message)) {
+        f.hidden = false;
+        f.textContent = 'Gagal memuat game: ' + e.message;
+      }
+    });
+  </script>
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>
