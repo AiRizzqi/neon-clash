@@ -23,7 +23,7 @@
  * ===================================================================== */
 
 import { BALANCE } from '../data/characters.js';
-import { STATE } from './fighter.js';
+import { STAGE, STATE } from './fighter.js';
 
 export const DIFFICULTY = {
   easy: {
@@ -50,6 +50,8 @@ export const DIFFICULTY = {
     specialCancel: 0.10, // peluang hit-confirm cancel ke Jurus Spesial (1x cek per serangan)
     throwBreak: 0.12,    // peluang mematahkan grab (Throw Break)
     grabUse: 0.08,       // peluang memakai grab saat jarak sangat dekat
+    techRoll: 0.10,      // jarang melakukan Tech Roll saat bangkit dari knockdown
+    parry: 0.05,         // jarang melakukan Perfect Parry
   },
   normal: {
     label: 'SEDANG',
@@ -75,6 +77,8 @@ export const DIFFICULTY = {
     specialCancel: 0.32,
     throwBreak: 0.26,
     grabUse: 0.22,
+    techRoll: 0.34,      // sesekali melakukan Tech Roll, terutama saat terpojok
+    parry: 0.16,         // sesekali melakukan Perfect Parry
   },
   hard: {
     label: 'SUSAH',
@@ -100,6 +104,8 @@ export const DIFFICULTY = {
     specialCancel: 0.46,
     throwBreak: 0.40,
     grabUse: 0.32,
+    techRoll: 0.65,      // lebih sering Tech Roll, tetapi tidak selalu memilih arah sempurna
+    parry: 0.34,         // lebih sering Perfect Parry, tetap lewat reaction delay & bisa gagal
   },
 };
 
@@ -109,7 +115,8 @@ const rand = (a = 0, b = 1) => a + Math.random() * (b - a);
 const MOVE_BUTTON = {
   sPunch: { btn: 'punch' }, sKick: { btn: 'kick' },
   cPunch: { btn: 'punch', down: true }, cKick: { btn: 'kick', down: true },
-  style: { btn: 'style' }, special: { btn: 'special' }, unblock: { btn: 'unblock' },
+  style: { btn: 'style' }, launcher: { btn: 'style', down: true },
+  special: { btn: 'special' }, unblock: { btn: 'unblock' },
   grab: { btn: 'grab' },
 };
 
@@ -148,6 +155,8 @@ export class AIController {
     this.comboCd = 0;          // jeda agar comboChance tidak di-roll 60x/detik
     this.punishCd = 0;         // jeda agar whiff punish tidak di-roll 60x/detik
     this.specialCancelChecked = false; // cek hit-confirm cancel cukup 1x per serangan
+    this.techRollDecided = false;      // 1x keputusan Tech Roll per knockdown
+    this.parryJitter = 0;              // variasi timing parry AI agar tidak selalu tepat sempurna
   }
 
   /** Menghasilkan input untuk 1 frame logika. */
@@ -185,6 +194,30 @@ export class AIController {
       this.throwBreakTry = false;
     }
 
+    /* ---------- 0a2. Keputusan Tech Roll saat pemulihan KNOCKDOWN ---------- */
+    if (me.state === STATE.KNOCKDOWN && me.onGround && !me.techRollUsed) {
+      if (!this.techRollDecided) {
+        this.techRollDecided = true;
+        const nearLeft = me.x < STAGE.wallLeft + 70;
+        const nearRight = me.x > STAGE.wallRight - 70;
+        const cornered = nearLeft || nearRight;
+        // Saat terpojok di sudut, peluang Tech Roll meningkat agar bisa keluar dari tekanan
+        const chance = cornered ? Math.min(0.86, cfg.techRoll * 1.45) : cfg.techRoll;
+        if (Math.random() < chance) {
+          // Arah ideal: keluar dari sudut (melewati lawan) atau acak di tengah arena
+          let rollDir = nearLeft ? 1 : (nearRight ? -1 : (Math.random() < 0.6 ? toward : -toward));
+          // Pada level Susah (dan lainnya), sesekali memilih arah kurang sempurna agar tetap manusiawi
+          if (Math.random() < 0.25) rollDir = -rollDir;
+          hold(rollDir);
+          inp.dash = true;
+          return inp;
+        }
+      }
+      return inp;
+    } else if (me.state !== STATE.KNOCKDOWN) {
+      this.techRollDecided = false;
+    }
+
     /* ---------- 0b. Kaze Phantom Feint (tipuan batal Unblockable di level Susah) ---------- */
     if (me.id === 'kaze' && me.isAttacking() && me.moveKey === 'unblock' && me.phase() === 'startup' && me.atkFrame === 6) {
       if (cfg.aggro >= 0.6 && (en.state === STATE.DASH || !en.onGround || (en.isAttacking() && dist < 54)) && Math.random() < 0.25) {
@@ -211,10 +244,10 @@ export class AIController {
       this.specialCancelChecked = false;
     }
 
-    /* ---------- 1. Serangan udara saat sedang jump-in ---------- */
+    /* ---------- 1. Serangan udara saat sedang jump-in / mengejar AIR_JUGGLE ---------- */
     if (this.airPlan) {
       if (me.onGround && me.state !== STATE.JUMP) this.airPlan = false;
-      else if (me.state === STATE.JUMP && me.vy > -1.2) {
+      else if (me.state === STATE.JUMP && (me.vy > -1.2 || (en.state === STATE.AIR_JUGGLE && Math.abs(me.y - en.y) < 36))) {
         const k = mv.aKick, p = mv.aPunch;
         if (dist < k.attackRange + en.data.body.width / 2 + 6) {
           inp[dist < p.attackRange + 4 ? 'punch' : 'kick'] = true;
@@ -254,6 +287,22 @@ export class AIController {
 
     if (this.threatActive && this.decision) {
       switch (this.decision) {
+        case 'parry': {
+          // AI menunggu hingga serangan lawan hampir aktif (dengan sedikit jitter agar bisa gagal)
+          // lalu baru menekan arah mundur (edge-trigger murni, tidak membaca input pemain)
+          let readyToParry = false;
+          if (threat?.type === 'proj') {
+            readyToParry = (threat.dist ?? 99) < 28 + this.parryJitter * 5;
+          } else if (en.isAttacking() && en.move) {
+            const left = en.move.startupFrames - en.atkFrame;
+            readyToParry = left <= 2 + this.parryJitter;
+          }
+          if (readyToParry) {
+            holdBack();
+            inp.down = this.blockLow;
+          }
+          return inp;
+        }
         case 'block':
           holdBack();                       // tangkis: tahan arah menjauhi lawan
           inp.down = this.blockLow;         // jongkok bila membaca serangan bawah
@@ -273,9 +322,11 @@ export class AIController {
     }
     if (this.guardFrames > 0) { holdBack(); return inp; }
 
-    /* ---------- 3. HUKUMAN GUARD BREAK & KOMBO LANJUTAN ---------- */
+    /* ---------- 3. HUKUMAN GUARD BREAK, PERFECT PARRY & KOMBO LANJUTAN ---------- */
     if (this.comboCd > 0) this.comboCd--;
     if (this.punishCd > 0) this.punishCd--;
+    // Setelah AI berhasil Perfect Parry, segera siap memanfaatkan celah counterattack
+    if (me.parryFlash > 8) this.punishCd = 0;
 
     if (free && en.state === STATE.GUARD_BREAK && this.comboCd <= 0) {
       // Pemain pecah tangkisan -> hukum sesuai tingkat kesulitan
@@ -285,6 +336,27 @@ export class AIController {
         if (dist <= reachOf(mv.style)) { inp.style = true; return inp; }
         if (dist <= reachOf(mv.sKick)) { inp.kick = true; return inp; }
         if (me.dashCd <= 0 && dist > 35 && Math.random() < cfg.dash) { hold(toward); inp.dash = true; return inp; }
+        hold(toward);
+        return inp;
+      }
+    }
+
+    if (free && en.state === STATE.AIR_JUGGLE && this.comboCd <= 0) {
+      // Lawan sedang melayang (AIR_JUGGLE) -> sambung air combo bila jarak & tinggi pas
+      this.comboCd = 14;
+      if (Math.random() < cfg.comboChance + 0.15) {
+        const heightAbove = en.y < 185;
+        if (energyFull && dist <= me.data.ai.specialMax && Math.random() < cfg.specialCancel) { inp.special = true; return inp; }
+        if (heightAbove && dist < 85 && Math.random() < 0.65) {
+          // Lompat mengejar korban di udara untuk Air Punch / Air Kick
+          this.airPlan = true;
+          inp.jump = true;
+          hold(toward);
+          return inp;
+        }
+        if (dist <= reachOf(mv.style)) { inp.style = true; return inp; }
+        if (dist <= reachOf(mv.sKick)) { inp.kick = true; return inp; }
+        if (dist <= reachOf(mv.sPunch)) { inp.punch = true; return inp; }
         hold(toward);
         return inp;
       }
@@ -394,6 +466,13 @@ export class AIController {
     if (m.low) this.blockLow = correct;
     else if (m.overhead) this.blockLow = !correct;
     else this.blockLow = Math.random() < 0.15;
+
+    // Peluang mencoba Perfect Parry (hanya terhadap melee/proj, bukan Unblockable/beam, dan bisa gagal!)
+    if ((threat.type === 'melee' || threat.type === 'proj') && me.parryCd <= 0 && Math.random() < cfg.parry) {
+      // Jitter kecil (-1..+2): kadang tepat di jendela 4 frame, kadang terlalu cepat (block biasa) atau telat (kena)
+      this.parryJitter = Math.floor(rand(-1, 3));
+      return 'parry';
+    }
     return 'block';
   }
 
@@ -500,6 +579,7 @@ export class AIController {
       ['sPunch', 3.2], ['sKick', 2.4],
       ['cPunch', 3 * cm], ['cKick', (2.2 + (enGuardingHigh ? 5 : 0)) * cm * 2],
       ['style', 1.7 + (enRecovering ? 3.5 : 0)],
+      ['launcher', (0.7 + (enRecovering ? 1.8 : 0)) * (this.cfg.comboChance > 0.15 ? 1 : 0.3)],
       ['grab', (en.onGround && en.state === STATE.BLOCK ? 2.6 : 0.6) * this.cfg.grabUse],
     ].filter(([k, w]) => w > 0 && dist <= reachOf(mv[k]));
     const total = options.reduce((s, o) => s + o[1], 0);

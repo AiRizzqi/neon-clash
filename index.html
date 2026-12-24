@@ -17,7 +17,10 @@
       <canvas id="titleCanvas" width="480" height="270"></canvas>
       <div class="title-ui">
         <button id="btn-start" class="btn btn-primary btn-big" data-nav>MULAI (1P VS AI)</button>
-        <button id="btn-controls" class="btn btn-ghost" data-nav>KONTROL</button>
+        <div class="title-sub-btns">
+          <button id="btn-training" class="btn btn-ghost" data-nav>TRAINING MODE</button>
+          <button id="btn-controls" class="btn btn-ghost" data-nav>KONTROL</button>
+        </div>
         <p class="hint">Desktop: keyboard &nbsp;|&nbsp; HP/tablet: tombol sentuh muncul otomatis</p>
       </div>
       <div id="controls-modal" class="modal" hidden>
@@ -27,14 +30,14 @@
             <tr><td><kbd>A</kbd> <kbd>D</kbd></td><td>Gerak kiri / kanan</td></tr>
             <tr><td><kbd>W</kbd></td><td>Lompat</td></tr>
             <tr><td><kbd>S</kbd></td><td>Jongkok (hindari serangan atas / tangkis serangan bawah)</td></tr>
-            <tr><td><kbd>Shift</kbd></td><td>Dash maju/mundur (Kaze: tekan di awal Unblockable = Phantom Feint)</td></tr>
+            <tr><td><kbd>Shift</kbd></td><td>Dash maju/mundur (<kbd>A/D+Shift</kbd> saat Knockdown = <b>Tech Roll</b>; Kaze: awal Unblockable = Phantom Feint)</td></tr>
             <tr><td><kbd>J</kbd></td><td>Tinju (berdiri / <kbd>S+J</kbd> jongkok / udara) &amp; <b>Throw Break</b> saat ditangkap</td></tr>
             <tr><td><kbd>K</kbd></td><td>Tendang (berdiri / <kbd>S+K</kbd> sapuan bawah / udara)</td></tr>
-            <tr><td><kbd>U</kbd></td><td>Serangan Khas / Senjata</td></tr>
+            <tr><td><kbd>U</kbd></td><td>Serangan Khas / Senjata (<kbd>S+U</kbd> di tanah = <b>Launcher</b> untuk Air Combo)</td></tr>
             <tr><td><kbd>I</kbd> / <kbd>J+K</kbd></td><td>Unblockable unik karakter (menembus tangkisan / Guard Break)</td></tr>
             <tr><td><kbd>O</kbd> / <kbd>G</kbd></td><td>Grab / Banting (menembus tangkisan, bisa dibatalkan dengan <kbd>J</kbd>)</td></tr>
             <tr><td><kbd>L</kbd></td><td>Jurus Spesial (energi 100%)</td></tr>
-            <tr><td>Tahan <b>mundur</b></td><td>Tangkis (kurangi 85% damage)</td></tr>
+            <tr><td>Tahan <b>mundur</b></td><td>Tangkis (kurangi 85% damage; tekan tepat sebelum kena = <b>Perfect Parry</b> 0 damage)</td></tr>
             <tr><td><kbd>F</kbd> <kbd>H</kbd> <kbd>M</kbd> <kbd>P</kbd></td><td>Layar penuh / Debug hitbox / Mute / Pause</td></tr>
           </table>
           <button id="btn-controls-close" class="btn btn-primary">TUTUP</button>

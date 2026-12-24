@@ -40,7 +40,11 @@ const menus = new Menus({
   audio,
   renderer,
   onStartMatch: startMatch,
-  onScreen: (name) => document.body.dataset.screen = name,
+  onScreen: (name) => {
+    document.body.dataset.screen = name;
+    // Putar tema lobby saat berada di menu utama, pilih karakter, pilih arena, atau layar hasil
+    if (name !== 'match') audio.playMusic('lobby');
+  },
 });
 
 /* ---------------- alur pertandingan ---------------- */
@@ -165,9 +169,10 @@ dpad.addEventListener('contextmenu', (e) => e.preventDefault());
 // Cegah zoom/scroll gestur di layar pertarungan
 $('#screen-match').addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });
 
-// Jeda otomatis saat tab disembunyikan
+// Jeda otomatis & hentikan sementara audio saat tab disembunyikan
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && match && !match.paused) togglePause();
+  audio.setSuspended(document.hidden);
   last = performance.now();
 });
 

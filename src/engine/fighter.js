@@ -36,7 +36,9 @@ export const STATE = {
   HITSTUN: 'HITSTUN',
   BLOCKSTUN: 'BLOCKSTUN',
   GUARD_BREAK: 'GUARD_BREAK',             // tangkisan hancur oleh Unblockable -> terhuyung lama
-  KNOCKDOWN: 'KNOCKDOWN',                 // terjatuh ke lantai (Crescent Sweep / Throw Impact)
+  AIR_JUGGLE: 'AIR_JUGGLE',               // korban diluncurkan ke udara, bisa disambung air combo (maks 5 hit)
+  KNOCKDOWN: 'KNOCKDOWN',                 // terjatuh ke lantai (Crescent Sweep / Throw Impact / akhir juggle)
+  TECH_ROLL: 'TECH_ROLL',                 // berguling melewati lawan saat bangkit dari knockdown (24 frame)
   THROW_HOLD: 'THROW_HOLD',               // penyerang menangkap target & membanting
   THROW_BREAK_WINDOW: 'THROW_BREAK_WINDOW', // korban punya 0.20 detik (12 frame) tekan J untuk lepas
   THROWN: 'THROWN',                       // korban sedang dibanting sebelum THROW_IMPACT
@@ -46,13 +48,59 @@ export const STATE = {
 
 const GROUND_FREE = new Set([STATE.IDLE, STATE.WALK, STATE.CROUCH, STATE.BLOCK]);
 const STUN_STATES = new Set([STATE.HITSTUN, STATE.BLOCKSTUN, STATE.GUARD_BREAK]);
-const GRAB_IMMUNE = new Set([STATE.KO, STATE.KNOCKDOWN, STATE.THROW_HOLD, STATE.THROW_BREAK_WINDOW, STATE.THROWN]);
+const GRAB_IMMUNE = new Set([STATE.KO, STATE.KNOCKDOWN, STATE.AIR_JUGGLE, STATE.THROW_HOLD, STATE.THROW_BREAK_WINDOW, STATE.THROWN]);
 const NORMALS = new Set(['sPunch', 'sKick', 'cPunch', 'cKick']);
 const PRESS_KEYS = ['jump', 'dash', 'punch', 'kick', 'style', 'unblock', 'special', 'grab'];
 
+/** Peta moveKey -> token langkah Signature Combo (J, K, SK, U, SU). */
+const MOVE_TOKEN = {
+  sPunch: 'J', aPunch: 'J',
+  sKick: 'K', aKick: 'K',
+  cKick: 'SK',
+  style: 'U',
+  launcher: 'SU',
+};
+
+/** Mencari combo yang persis cocok dengan rangkaian token `chain`. */
+function matchSignatureCombo(data, chain) {
+  const list = data.signatureCombos;
+  if (!list || chain.length < 2) return null;
+  for (const c of list) {
+    if (c.steps.length === chain.length && c.steps.every((t, i) => t === chain[i])) return c;
+  }
+  return null;
+}
+
+/** Mengembalikan daftar token langkah berikutnya yang valid untuk memperpanjang `chain`. */
+function nextSignatureTokens(data, chain) {
+  const list = data.signatureCombos;
+  if (!list || chain.length === 0) return [];
+  const out = [];
+  for (const c of list) {
+    if (c.steps.length > chain.length && chain.every((t, i) => c.steps[i] === t)) {
+      const next = c.steps[chain.length];
+      if (!out.includes(next)) out.push(next);
+    }
+  }
+  return out;
+}
+
+/** Memilih moveKey berikutnya dari input buffer bila membentuk langkah Signature Combo valid. */
+function pickBufferedSigMove(data, chain, buf, down, onGround) {
+  const nexts = nextSignatureTokens(data, chain);
+  if (!nexts.length) return null;
+  // Cek langkah komposit (S+U, S+K) terlebih dulu agar tidak tertelan oleh U / K biasa
+  if (onGround && down && buf.style > 0 && nexts.includes('SU')) return 'launcher';
+  if (onGround && down && buf.kick > 0 && nexts.includes('SK')) return 'cKick';
+  if (onGround && !down && buf.style > 0 && nexts.includes('U')) return 'style';
+  if (buf.kick > 0 && nexts.includes('K')) return onGround ? 'sKick' : 'aKick';
+  if (buf.punch > 0 && nexts.includes('J')) return onGround ? 'sPunch' : 'aPunch';
+  return null;
+}
+
 /** Input kosong (dipakai saat intro / ronde selesai). */
 export const EMPTY_INPUT = Object.freeze({
-  left: false, right: false, down: false,
+  left: false, right: false, down: false, leftPressed: false, rightPressed: false,
   jump: false, dash: false, punch: false, kick: false, style: false, unblock: false, special: false, grab: false,
 });
 
@@ -107,7 +155,35 @@ export class Fighter {
     this.invuln = 0;
     this.armorHitsLeft = 0;     // sisa hit Super Armor terbatas (Titan-X)
     this.armorFlash = 0;
-    this.airAttackUsed = false; // satu serangan udara per lompatan
+    this.airAttackUsed = false; // satu serangan udara per lompatan (boleh aPunch -> aKick saat air juggle)
+    this.airKickUsed = false;
+
+    // Sistem Air Juggle (maksimal 5 hit termasuk Launcher)
+    this.juggleHits = 0;        // jumlah hit dalam rangkaian juggle saat ini
+    this.juggleLimitHit = false;
+    this.juggleAirFrames = 0;   // pengaman agar korban mustahil melayang selamanya
+
+    // Sistem Tech Roll (maks 1x per knockdown, durasi 24 frame, maks 55 px)
+    this.techRollUsed = false;
+    this.techRollFrame = 0;
+    this.techRollDir = 1;       // +1 kanan, -1 kiri
+    this.techRollDist = 0;      // jarak tempuh kumulatif pada roll saat ini
+    this.lastRollDir = 0;       // petunjuk arah keluar pushbox bila tepat overlap setelah roll
+
+    // Sistem Perfect Parry & Counter Hit
+    this.parryWindow = 0;       // sisa jendela Perfect Parry (maks 4 frame dari input mundur baru)
+    this.parryCd = 0;           // jeda singkat anti-spam Perfect Parry
+    this.parryFlash = 0;        // durasi efek visual perisai cyan pada karakter
+    this.counterFlash = 0;      // durasi kilatan khusus saat terkena Counter Hit
+    this.prevHoldBack = false;  // untuk deteksi edge-trigger arah mundur (pemain & AI)
+
+    // Sistem Signature Combo (manual hit-confirm + anti-infinite)
+    this.sigChain = [];         // token langkah yang benar-benar mengenai dalam combo aktif
+    this.sigCancelUsed = 0;     // jumlah cancel terpakai dalam combo aktif (maks 4)
+    this.sigActiveStep = false; // true bila serangan saat ini berasal dari hit-confirm chain
+    this.sigFinisher = false;   // true bila serangan saat ini memicu finisher Signature Combo
+    this.sigFinisherFlash = 0;  // durasi kilau finisher pada karakter
+    this.cleanHit = false;      // true HANYA bila serangan benar-benar kena (bukan block/parry)
 
     // Sistem Defense & Defense Break
     this.defBreakAmount = 0;    // pengurangan Defense sementara (tidak pernah menumpuk)
@@ -151,10 +227,19 @@ export class Fighter {
     this.hitsDone = 0;
     this.rehit = 0;
     this.hitConnected = false;
+    this.cleanHit = false;
+    this.sigActiveStep = false;
+    this.sigFinisher = false;
     this.projSpawned = false;
     this.launched = false;
     this.activeNow = false;
     this.armorHitsLeft = 0;
+  }
+
+  /** Reset status rantai Signature Combo (bila combo putus / meleset / diblok). */
+  resetSigChain() {
+    this.sigChain = [];
+    this.sigCancelUsed = 0;
   }
 
   clearThrow() {
@@ -206,6 +291,11 @@ export class Fighter {
     this.stateFrame++;
     if (this.hitFlash > 0) this.hitFlash--;
     if (this.armorFlash > 0) this.armorFlash--;
+    if (this.parryFlash > 0) this.parryFlash--;
+    if (this.counterFlash > 0) this.counterFlash--;
+    if (this.sigFinisherFlash > 0) this.sigFinisherFlash--;
+    if (this.parryWindow > 0) this.parryWindow--;
+    if (this.parryCd > 0) this.parryCd--;
     if (this.dashCd > 0) this.dashCd--;
     if (this.unblockCd > 0) this.unblockCd--;
     if (this.grabCd > 0) this.grabCd--;
@@ -244,7 +334,13 @@ export class Fighter {
         // Dikendalikan oleh penyerang (THROW_HOLD); hanya terima input segar J di readInput()
         return;
       case STATE.KNOCKDOWN:
-        this.updateKnockdown();
+        this.updateKnockdown(opp, world);
+        break;
+      case STATE.TECH_ROLL:
+        this.updateTechRoll(opp, world);
+        break;
+      case STATE.AIR_JUGGLE:
+        this.updateAirJuggle();
         break;
       case STATE.HITSTUN:
       case STATE.BLOCKSTUN:
@@ -280,7 +376,21 @@ export class Fighter {
     this.input = input;
     const back = this.facing > 0 ? input.left : input.right;
     const fwd = this.facing > 0 ? input.right : input.left;
-    this.holdBack = back && !fwd;
+    const backNow = back && !fwd;
+    // Edge-trigger input mundur baru: hanya memicu jendela Perfect Parry (4 frame) saat baru ditekan,
+    // TIDAK bisa dipicu hanya dengan menahan block terus-menerus, dan dibatasi cooldown anti-spam.
+    const edgeBack = (this.facing > 0 ? !!input.leftPressed : !!input.rightPressed) && !fwd;
+    const freshBack = edgeBack || (backNow && !this.prevHoldBack);
+    this.prevHoldBack = backNow;
+    this.holdBack = backNow;
+
+    if (freshBack && backNow && this.onGround && GROUND_FREE.has(this.state) && this.parryCd <= 0) {
+      this.parryWindow = BALANCE.parryWindow;
+      this.parryCd = BALANCE.parryCooldown;
+    } else if (!backNow || !GROUND_FREE.has(this.state)) {
+      this.parryWindow = 0;
+    }
+
     // Saat berada di state Grab/Throw, jangan isi buffer serangan agar J Throw Break tidak berubah jadi pukulan
     if (this.state === STATE.THROW_BREAK_WINDOW || this.state === STATE.THROWN || this.state === STATE.THROW_HOLD) {
       for (const k of PRESS_KEYS) this.buf[k] = 0;
@@ -297,6 +407,10 @@ export class Fighter {
 
   /* ---------------- State: di tanah (IDLE/WALK/CROUCH/BLOCK) ---------------- */
   updateGround(opp, world) {
+    // Jika lawan sudah keluar dari kombo (tidak HITSTUN / AIR_JUGGLE), reset rantai Signature Combo
+    if (this.sigChain.length > 0 && opp && opp.state !== STATE.HITSTUN && opp.state !== STATE.AIR_JUGGLE) {
+      this.resetSigChain();
+    }
     this.faceOpponent(opp);
     if (this.tryActions(world)) return;
 
@@ -348,7 +462,8 @@ export class Fighter {
       if (this.grabCd <= 0) { this.startAttack('grab', world); return true; }
       b.grab = 0;
     }
-    if (b.style > 0) { this.startAttack('style', world); return true; }
+    // S + U di tanah = Launcher; U berdiri = Serangan Khas (Style)
+    if (b.style > 0) { this.startAttack(down ? 'launcher' : 'style', world); return true; }
     if (b.kick > 0) { this.startAttack(down ? 'cKick' : 'sKick', world); return true; }
     if (b.punch > 0) { this.startAttack(down ? 'cPunch' : 'sPunch', world); return true; }
     if (b.dash > 0 && this.dashCd <= 0) { this.startDash(world); return true; }
@@ -367,6 +482,7 @@ export class Fighter {
     this.vx = dir * s.walkSpeed * 1.15;
     this.onGround = false;
     this.airAttackUsed = false;
+    this.airKickUsed = false;
     this.setState(STATE.JUMP);
     world.emit('jump', { fighter: this });
   }
@@ -416,23 +532,123 @@ export class Fighter {
     }
   }
 
-  startKnockdown(dir, kb, groundFrames = BALANCE.knockdownGroundFrames) {
+  startKnockdown(dir, kb, groundFrames = BALANCE.knockdownGroundFrames, vy = -3.4) {
     this.interruptForStun();
+    this.juggleHits = 0;
+    this.juggleLimitHit = false;
+    this.juggleAirFrames = 0;
+    this.techRollUsed = false; // reset izin Tech Roll untuk knockdown baru ini
     this.setState(STATE.KNOCKDOWN);
     this.kdTimer = groundFrames;
     this.vx = dir * kb;
-    this.vy = -3.4;
+    this.vy = vy;
     this.onGround = false;
   }
 
-  updateKnockdown() {
+  /** Memasuki / melanjutkan state AIR_JUGGLE dengan velocity Y negatif (tanpa teleportasi). */
+  startAirJuggle(dir, vx, vy, isFirst) {
+    this.interruptForStun();
+    this.setState(STATE.AIR_JUGGLE);
+    this.vx = dir * vx;
+    this.vy = -vy;
+    this.onGround = false;
+    if (isFirst) {
+      this.juggleHits = 1;
+      this.juggleLimitHit = false;
+      this.juggleAirFrames = 0;
+    }
+  }
+
+  updateAirJuggle() {
+    this.juggleAirFrames++;
+    // Setiap juggle hit menambah gravitasi ekstra -> korban makin cepat jatuh (anti infinite)
+    if (this.juggleHits > 1) {
+      this.vy += (this.juggleHits - 1) * BALANCE.juggleGravityStep;
+    }
+    this.vx *= 0.985;
+    // Pengaman fail-safe: mustahil melayang selamanya
+    if (this.juggleAirFrames > 180) this.vy = Math.max(this.vy, 3.0);
+  }
+
+  updateKnockdown(opp, world) {
     if (this.onGround) {
       this.vx *= 0.82;
+      // Pemicu Tech Roll: tekan A + Shift atau D + Shift saat pemulihan knockdown (1x per knockdown)
+      if (!this.techRollUsed && this.buf.dash > 0) {
+        const dir = (this.input.right ? 1 : 0) - (this.input.left ? 1 : 0);
+        if (dir !== 0) {
+          this.startTechRoll(dir, world);
+          return;
+        }
+      }
       if (--this.kdTimer <= 0) {
         this.comboTaken = 0;
+        this.juggleHits = 0;
+        this.juggleLimitHit = false;
+        this.juggleAirFrames = 0;
+        this.techRollUsed = false;
         this.invuln = BALANCE.wakeupInvuln; // kebal singkat saat bangun
         this.setState(STATE.IDLE);
       }
+    }
+  }
+
+  /* ---------------- State: Tech Roll (24 frame: 4 startup / 14 roll / 6 recovery) ---------------- */
+  startTechRoll(dir, world) {
+    this.buf.dash = 0;
+    this.clearMove();
+    this.techRollUsed = true;                      // hanya 1x per knockdown
+    this.techRollDir = dir;
+    this.lastRollDir = dir;
+    this.techRollFrame = 0;
+    this.techRollDist = 0;
+    this.kdTimer = 0;
+    this.comboTaken = 0;
+    this.vx = 0;
+    this.vy = 0;
+    this.y = STAGE.floorY;
+    this.onGround = true;
+    // +1 karena invuln-- berjalan di awal update() -> tepat 12 frame aktif (f = 0..11) kebal, f = 12..23 rentan
+    this.invuln = BALANCE.techRollInvuln + 1;
+    this.setState(STATE.TECH_ROLL);
+    world.emit('techRollStart', { fighter: this, dir });
+  }
+
+  /** Sedang dalam fase menembus pushbox lawan (startup + roll = 18 frame pertama). */
+  isTechRollingThrough() {
+    return this.state === STATE.TECH_ROLL &&
+      this.techRollFrame < BALANCE.techRollStartup + BALANCE.techRollActive;
+  }
+
+  updateTechRoll(opp, world) {
+    const su = BALANCE.techRollStartup;            // 4 frame
+    const ac = BALANCE.techRollActive;             // 14 frame
+    const total = su + ac + BALANCE.techRollRecovery; // 24 frame
+    const f = this.techRollFrame;
+
+    if (f < su) {
+      // Fase Startup (frame 0..3): persiapan meringkuk
+      this.vx = 0;
+    } else if (f < su + ac) {
+      // Fase Roll (frame 4..17): meluncur mulus, jarak total dibatasi maks 55 piksel (bukan teleportasi)
+      const perFrame = BALANCE.techRollMaxDist / ac;
+      const remain = Math.max(0, BALANCE.techRollMaxDist - this.techRollDist);
+      const step = Math.min(perFrame, remain);
+      this.vx = this.techRollDir * step;
+      this.techRollDist += step;
+      if (f % 3 === 0) this.pushAfterimage();
+      if (f % 2 === 0) world.emit('techRollTrail', { fighter: this, dir: this.techRollDir });
+    } else {
+      // Fase Recovery (frame 18..23): bangkit ke posisi siap & menghadap lawan
+      this.vx = 0;
+      this.faceOpponent(opp);
+    }
+
+    this.techRollFrame++;
+    if (this.techRollFrame >= total) {
+      this.vx = 0;
+      this.faceOpponent(opp);
+      this.setState(STATE.IDLE);
     }
   }
 
@@ -680,19 +896,29 @@ export class Fighter {
   }
 
   /* ---------------- State: menyerang ---------------- */
-  startAttack(key, world) {
+  startAttack(key, world, fromSigCancel = false) {
     const m = this.data.moves[key];
     const used = key.endsWith('Punch') ? ['punch'] : key.endsWith('Kick') ? ['kick']
+      : key === 'launcher' ? ['style']
       : key === 'unblock' ? ['unblock', 'punch', 'kick'] : [key];
     for (const k of used) this.buf[k] = 0;
     if (key === 'aPunch' || key === 'aKick') this.airAttackUsed = true;
+    if (key === 'aKick') this.airKickUsed = true;
     this.clearMove();
     this.move = m;
     this.moveKey = key;
+    this.sigActiveStep = fromSigCancel;
     this.attackSeq++;
     this.attackAlt = this.attackSeq % 2; // variasi gerakan bergantian agar tidak monoton
     this.armorHitsLeft = m.armorHits || 0;
     this.setState(STATE.ATTACK);
+
+    // Saat melanjutkan Signature Combo lewat hit-confirm cancel (bukan berdiri sendiri),
+    // percepat sebagian wind-up awal agar rantai combo benar-benar terhubung sesuai hitstun
+    // tanpa mengubah frame data serangan mandiri maupun damage.
+    if (fromSigCancel && m.startupFrames >= 6) {
+      this.atkFrame = Math.floor(m.startupFrames * 0.52);
+    }
 
     if (key === 'special') {
       this.energy = 0;
@@ -729,8 +955,8 @@ export class Fighter {
     if (this.rehit > 0) this.rehit--;
 
     // "Kara" J+K: tinju/tendang yang baru dimulai (<= 2 frame) lalu tombol pasangannya
-    // ditekan -> diubah menjadi Unblockable (dianggap ditekan bersamaan).
-    if (NORMALS.has(this.moveKey) && f <= BALANCE.unblockComboWindow) {
+    // ditekan -> diubah menjadi Unblockable (tidak mengganggu langkah Signature Combo aktif).
+    if (!this.sigActiveStep && NORMALS.has(this.moveKey) && f <= BALANCE.unblockComboWindow) {
       const other = this.moveKey.endsWith('Punch') ? 'kick' : 'punch';
       if (this.buf[other] > 0 && this.canUnblock()) {
         this.buf[other] = 0;
@@ -759,8 +985,10 @@ export class Fighter {
       else if (m.dashSpeed && inActive) {
         this.vx = this.facing * m.dashSpeed; // Kaze Phantom Pierce: dash pendek sambil menusuk
         if (f % 2 === 0) this.pushAfterimage();
-      } else if (m.lunge && f >= su - 2 && f < su + ac) this.vx = this.facing * m.lunge;
-      else this.vx *= 0.75;
+      } else if (m.lunge && f >= su - 2 && f < su + ac) {
+        // Langkah Signature Combo mendapat sedikit langkah maju ekstra agar tetap dalam jangkauan
+        this.vx = this.facing * (m.lunge + (this.sigActiveStep ? 0.9 : 0));
+      } else this.vx *= 0.75;
     }
     if (m.launch && f === su) {
       this.vx = this.facing * m.launch.vx;
@@ -791,28 +1019,53 @@ export class Fighter {
           world.emit('projectile', { fighter: this, projectile: p });
         }
       } else if (this.rehit <= 0 && this.hitsDone < (m.hits || 1) && opp && !opp.isInvulnerable()) {
-        const hb = this.getHitbox();
+        const hb = this.getHitbox(opp);
         const hurt = opp.getHurtbox();
         if (hb && rectsOverlap(hb, hurt)) {
           const point = overlapCenter(hb, hurt);
           const isLast = this.hitsDone + 1 >= (m.hits || 1);
-          resolveHit(this, opp, m, point, world, this.facing, isLast);
+          const outcome = resolveHit(this, opp, m, point, world, this.facing, isLast);
           this.hitsDone++;
           this.hitConnected = true;
+          if (outcome === 'hit' || outcome === 'launch') this.cleanHit = true;
           this.rehit = m.rehit || 999;
           if (isLast && (m.hits || 1) > 1) this.endActive();
         }
       }
     }
 
-    // Cancel: kalau serangan biasa/khas kena & energi penuh, boleh langsung lanjut ke Special
-    if (this.moveKey !== 'special' && this.moveKey !== 'unblock' && !m.isGrab && this.onGround && this.hitConnected && this.buf.special > 0 && this.energy >= BALANCE.maxEnergy) {
+    // --- SIGNATURE COMBO HIT-CONFIRM CANCEL (manual + input buffer + anti-infinite) ---
+    // Hanya terbuka bila serangan BENAR-BENAR MENGENAI (cleanHit, bukan block/whiff),
+    // lawan masih dalam kombo (HITSTUN / AIR_JUGGLE), dan batas cancel belum tercapai.
+    if (this.cleanHit && this.sigCancelUsed < BALANCE.maxSigCancels &&
+        opp && (opp.state === STATE.HITSTUN || opp.state === STATE.AIR_JUGGLE) &&
+        f >= su + ac - 1 && f <= su + ac + BALANCE.sigCancelWindow) {
+      const nextMove = pickBufferedSigMove(this.data, this.sigChain, this.buf, this.input.down, this.onGround);
+      if (nextMove) {
+        this.sigCancelUsed++;
+        this.faceOpponent(opp);
+        this.startAttack(nextMove, world, true);
+        return;
+      }
+    }
+
+    // Air Combo Cancel: di udara, bila aPunch mengenai korban AIR_JUGGLE, boleh sambung ke aKick (1x per lompatan)
+    if (this.moveKey === 'aPunch' && !this.onGround && this.cleanHit && opp && opp.state === STATE.AIR_JUGGLE && this.buf.kick > 0 && !this.airKickUsed) {
+      this.startAttack('aKick', world);
+      return;
+    }
+
+    // Cancel: kalau serangan biasa/khas/launcher kena & energi penuh, boleh langsung lanjut ke Special
+    if (this.moveKey !== 'special' && this.moveKey !== 'unblock' && !m.isGrab && this.onGround && this.cleanHit && this.buf.special > 0 && this.energy >= BALANCE.maxEnergy) {
       this.startAttack('special', world);
       return;
     }
 
     this.atkFrame++;
+    // Pastikan activeNow langsung mati begitu melewati activeFrames (tanpa hitbox tertinggal di recovery)
+    if (this.atkFrame >= su + ac) this.activeNow = false;
     if (this.atkFrame >= total) {
+      if (!this.cleanHit) this.resetSigChain(); // serangan meleset/diblok -> putus rantai
       this.clearMove();
       this.setState(this.onGround ? STATE.IDLE : STATE.JUMP);
     }
@@ -836,6 +1089,12 @@ export class Fighter {
     this.x += this.vx;
     this.y += this.vy;
 
+    // Batas atas halus agar target yang diluncurkan saat melompat tidak keluar dari layar
+    if (this.y < 58 && this.vy < 0) {
+      this.y = 58;
+      this.vy *= 0.35;
+    }
+
     let impact = 0;
     if (this.y >= STAGE.floorY) {
       if (!this.onGround) impact = this.vy;
@@ -851,7 +1110,7 @@ export class Fighter {
     if (this.x < STAGE.wallLeft || this.x > STAGE.wallRight) {
       const left = this.x < STAGE.wallLeft;
       this.x = left ? STAGE.wallLeft : STAGE.wallRight;
-      if (STUN_STATES.has(this.state) && opp && opp.onGround) {
+      if ((STUN_STATES.has(this.state) || this.state === STATE.AIR_JUGGLE) && opp && opp.onGround) {
         opp.x = clampX(opp.x + (left ? 1 : -1) * Math.abs(this.vx) * 0.7);
       }
       this.vx *= 0.3;
@@ -862,6 +1121,19 @@ export class Fighter {
     if (this.state === STATE.JUMP) {
       this.vx = 0;
       this.setState(STATE.IDLE);
+    } else if (this.state === STATE.AIR_JUGGLE) {
+      // Korban air juggle jatuh ke lantai -> langsung masuk KNOCKDOWN singkat lalu bangun normal
+      this.juggleHits = 0;
+      this.juggleLimitHit = false;
+      this.juggleAirFrames = 0;
+      this.techRollUsed = false; // boleh Tech Roll 1x pada knockdown ini
+      this.setState(STATE.KNOCKDOWN);
+      this.kdTimer = Math.round(BALANCE.knockdownGroundFrames * 0.85);
+      this.vx *= 0.5;
+      if (impact > 3.2) {
+        this.vy = -Math.min(2.4, impact * 0.24);
+        this.onGround = false;
+      }
     } else if (this.state === STATE.KO || this.state === STATE.KNOCKDOWN) {
       if (impact > 2.2) {
         this.vy = -impact * 0.3;
@@ -892,7 +1164,9 @@ export class Fighter {
   /** Hurtbox = area tubuh yang bisa dipukul. Mengecil saat jongkok & saat di udara. */
   getHurtbox() {
     const b = this.data.body;
-    let h = this.isCrouching() ? b.crouchHeight : b.height;
+    // Hurtbox rendah selama meringkuk/berguling; pada fase recovery (bangkit) kembali tinggi normal agar bisa dihukum
+    const rollingLow = this.isTechRollingThrough();
+    let h = (this.isCrouching() || rollingLow) ? b.crouchHeight : b.height;
     let y = this.y - h;
     if (!this.onGround && this.state !== STATE.KO && this.state !== STATE.KNOCKDOWN) {
       const tuck = Math.round(b.height * 0.16);
@@ -902,7 +1176,7 @@ export class Fighter {
   }
 
   /** Hitbox = area serangan. Hanya ada saat fase ACTIVE. */
-  getHitbox() {
+  getHitbox(opp = null) {
     if (!this.activeNow || !this.move || this.move.projectile) return null;
     const m = this.move;
     let reach = m.attackRange;
@@ -913,7 +1187,15 @@ export class Fighter {
     }
     const near = reach - w;
     const x = this.facing > 0 ? this.x + near : this.x - reach;
-    return { x, y: this.y + m.hitY, w, h: m.hitH };
+    let y = this.y + m.hitY;
+    let h = m.hitH;
+    // Saat langkah lanjutan Signature Combo mengejar target AIR_JUGGLE dari tanah,
+    // perluas jangkauan atas serangan agar rangkaian air combo (S+U > J > K > U) konsisten kena.
+    if (this.sigActiveStep && opp && opp.state === STATE.AIR_JUGGLE && this.onGround) {
+      y -= 42;
+      h += 42;
+    }
+    return { x, y, w, h };
   }
 
   isInvulnerable() {
@@ -934,6 +1216,14 @@ export class Fighter {
     if (move.low && !crouching) return false;
     if (move.overhead && crouching) return false;
     return true;
+  }
+
+  /**
+   * Perfect Parry aktif bila jendela 4 frame masih terbuka (dari input mundur BARU),
+   * posisi tangkis valid, dan serangan BUKAN Grab maupun Unblockable.
+   */
+  canPerfectParry(move) {
+    return this.parryWindow > 0 && this.canBlockMove(move);
   }
 
   isAttacking() { return this.state === STATE.ATTACK && !!this.move; }
@@ -966,8 +1256,12 @@ export class Fighter {
       return m.startupFrames + m.activeFrames + m.recoveryFrames - this.atkFrame;
     }
     if (STUN_STATES.has(this.state)) return this.stun;
+    if (this.state === STATE.AIR_JUGGLE) return this.juggleHits;
     if (this.state === STATE.LANDING || this.state === STATE.PHANTOM_FEINT) return this.landLag;
     if (this.state === STATE.KNOCKDOWN) return this.kdTimer;
+    if (this.state === STATE.TECH_ROLL) {
+      return Math.max(0, BALANCE.techRollStartup + BALANCE.techRollActive + BALANCE.techRollRecovery - this.techRollFrame);
+    }
     if (this.state === STATE.THROW_HOLD || this.state === STATE.THROW_BREAK_WINDOW) return this.throwTimer;
     if (this.state === STATE.DASH) return this.dashLeft;
     return this.stateFrame;
@@ -976,6 +1270,9 @@ export class Fighter {
   startKO(dir) {
     this.clearMove();
     this.clearThrow();
+    this.juggleHits = 0;
+    this.juggleLimitHit = false;
+    this.juggleAirFrames = 0;
     this.setState(STATE.KO);
     this.koFrame = 0;
     this.vx = dir * 3.2;
@@ -988,7 +1285,43 @@ export class Fighter {
   interruptForStun() {
     this.clearMove();
     this.clearThrow();
+    this.resetSigChain();
     this.dashLeft = 0;
+  }
+
+  /**
+   * Memproses hit-confirm Signature Combo tepat ketika serangan mengenai lawan.
+   * Mengembalikan objek combo bila Signature Combo selesai (finisher!), atau null.
+   */
+  recordSignatureHit(move, defender) {
+    const token = MOVE_TOKEN[move.key];
+    if (!token) { this.resetSigChain(); return null; }
+    // Jika ini hit pertama dari kombo baru, mulai rantai dari awal
+    if (defender.comboTaken <= 1) {
+      this.sigChain = [token];
+      this.sigCancelUsed = 0;
+      return null;
+    }
+    // Coba lanjutkan rantai saat ini; jika tidak lagi cocok dengan prefix combo mana pun, reset ke token terbaru
+    const candidate = [...this.sigChain, token];
+    const matched = matchSignatureCombo(this.data, candidate);
+    const hasExtension = nextSignatureTokens(this.data, candidate).length > 0;
+    if (matched) {
+      this.sigFinisher = true;
+      this.sigFinisherFlash = 18;
+      // Pertahankan chain HANYA bila combo ini masih bisa berlanjut 1 langkah ke combo lebih panjang
+      // (mis. Titan-X Titan Barrage S+U>J>K -> Overdrive Destruction S+U>J>K>U)
+      if (hasExtension) this.sigChain = candidate;
+      else this.resetSigChain();
+      return { combo: matched, canExtend: hasExtension };
+    }
+    if (hasExtension) {
+      this.sigChain = candidate;
+    } else {
+      this.sigChain = [token];
+      this.sigCancelUsed = 0;
+    }
+    return null;
   }
 
   /** Cuplikan data animasi untuk renderer (juga dipakai afterimage). */
@@ -996,7 +1329,7 @@ export class Fighter {
     return {
       state: this.state, frame: this.stateFrame, tick: this.tick,
       atkFrame: this.atkFrame, move: this.move, moveKey: this.moveKey, activeNow: this.activeNow,
-      attackAlt: this.attackAlt,
+      attackAlt: this.attackAlt, sigFinisher: this.sigFinisher,
       vx: this.vx, vy: this.vy, onGround: this.onGround,
       crouch: this.isCrouching(),
       walkDir: this.walkDir, dashRel: this.dashDir * this.facing,
@@ -1004,6 +1337,7 @@ export class Fighter {
       hitFlash: this.hitFlash, armorFlash: this.armorFlash,
       hasArmor: this.hasSuperArmor(),
       throwPhase: this.throwPhase, throwProg: this.throwProg, throwType: this.throwType,
+      techRollFrame: this.techRollFrame, techRollDir: this.techRollDir,
       energyFull: this.energy >= BALANCE.maxEnergy,
     };
   }
@@ -1074,7 +1408,7 @@ export function resolveHit(attacker, defender, move, point, world, dir, isLast) 
       defender.startKO(dir);
       world.emit('ko', { loser: defender, winner: attacker, dir });
     }
-    return;
+    return 'armor';
   }
 
   /* ---- 1. GUARD BREAK: Unblockable mengenai lawan yang sedang menangkis ---- */
@@ -1110,10 +1444,27 @@ export function resolveHit(attacker, defender, move, point, world, dir, isLast) 
       defender.onGround = false;
     }
     world.emit('guardbreak', { attacker, defender, move, point, dir, damage: dmg });
-    return;
+    return 'guardbreak';
   }
 
-  /* ---- 2. DITANGKIS: damage berkurang 85% (chip), korban terdorong sedikit ---- */
+  /* ---- 2a. PERFECT PARRY: 0 damage, blockstun minimal, buka peluang counterattack ---- */
+  if (defender.canPerfectParry(move)) {
+    defender.parryWindow = 0;
+    defender.parryCd = Math.max(defender.parryCd, BALANCE.parryCooldown);
+    defender.parryFlash = 14;
+    defender.interruptForStun();
+    defender.setState(STATE.BLOCKSTUN);
+    // Blockstun jauh lebih singkat dari block biasa -> pemain langsung mendapat keuntungan frame untuk counterattack
+    defender.stun = Math.max(BALANCE.parryMinBlockstun, Math.floor(move.blockstun * BALANCE.parryBlockstunRatio));
+    defender.vx = dir * kb * 0.25;
+    defender.energy = Math.min(BALANCE.maxEnergy, defender.energy + BALANCE.parryEnergyGain);
+    attacker.resetSigChain(); // Parry memutus rantai Signature Combo
+    world.hitstop = Math.max(world.hitstop, BALANCE.parryHitstop);
+    world.emit('perfectParry', { attacker, defender, move, point, dir });
+    return 'parry';
+  }
+
+  /* ---- 2b. DITANGKIS BIASA: damage berkurang 85% (chip), korban terdorong sedikit ---- */
   if (defender.canBlockMove(move)) {
     const rate = move.light ? 0 : (move.isSpecial ? BALANCE.specialChipRate : BALANCE.chipRate);
     const dmg = rate > 0 ? Math.max(1, Math.round(move.damage * defMult * rate)) : 0;
@@ -1125,18 +1476,29 @@ export function resolveHit(attacker, defender, move, point, world, dir, isLast) 
     defender.vx = dir * kb * 0.75;
     attacker.energy = Math.min(BALANCE.maxEnergy, attacker.energy + move.energyGain * BALANCE.blockEnergyRatio);
     defender.energy = Math.min(BALANCE.maxEnergy, defender.energy + Math.max(1, dmg) * 0.5);
+    attacker.resetSigChain(); // Block memutus rantai Signature Combo (wajib benar-benar kena!)
     world.hitstop = Math.max(world.hitstop, Math.ceil(move.hitstop * 0.6));
     world.emit('block', { attacker, defender, move, point, dir, damage: dmg });
-    return;
+    return 'block';
   }
 
-  /* ---- 3. KENA: damage penuh dengan Defense & scaling kombo ---- */
+  /* ---- 3. KENA: cek Counter Hit (lawan di fase startup), Defense, & scaling kombo ---- */
+  // Counter Hit hanya berlaku untuk serangan biasa/khas/launcher/spesial (BUKAN Grab atau Unblockable)
+  const isCounterHit = !move.isGrab && !move.unblockable &&
+    defender.isAttacking() && defender.phase() === 'startup';
+  const chMult = isCounterHit ? BALANCE.counterHitDamageMult : 1;
   const scale = Math.max(BALANCE.comboMinScale, 1 - defender.comboTaken * BALANCE.comboDamageDecay);
-  const dmg = Math.max(1, Math.round(move.damage * scale * defMult));
+  const dmg = Math.max(1, Math.round(move.damage * chMult * scale * defMult));
   defender.hp = Math.max(0, defender.hp - dmg);
   defender.ghostDelay = 28;
   defender.comboTaken++;
-  defender.hitFlash = 4;
+  defender.hitFlash = isCounterHit ? 6 : 4;
+  if (isCounterHit) defender.counterFlash = 10;
+
+  // Catat langkah Signature Combo (hanya saat serangan benar-benar kena!)
+  const sigRes = attacker.recordSignatureHit(move, defender);
+  const isSigFinisher = !!sigRes;
+  const sigTerminal = !!(sigRes && !sigRes.canExtend && !move.isLauncher);
 
   if (move.unblockable && move.defBreakAmount > 0 && move.defBreakFrames > 0) {
     defender.applyDefenseBreak(move.defBreakAmount, move.defBreakFrames);
@@ -1147,26 +1509,64 @@ export function resolveHit(attacker, defender, move, point, world, dir, isLast) 
   defender.energy = Math.min(BALANCE.maxEnergy, defender.energy + dmg * BALANCE.energyOnHurtRatio);
   attacker.comboHits = defender.comboTaken;
   attacker.comboTimer = 80;
-  world.hitstop = Math.max(world.hitstop, move.hitstop);
+  world.hitstop = Math.max(
+    world.hitstop,
+    move.hitstop + (isCounterHit ? BALANCE.counterHitHitstop : 0) + (isSigFinisher ? BALANCE.sigFinisherHitstop : 0),
+  );
+
+  if (isSigFinisher) {
+    world.emit('signatureCombo', {
+      attacker, defender, combo: sigRes.combo, move, point, dir, canExtend: sigRes.canExtend,
+    });
+  }
 
   if (defender.hp <= 0) {
     defender.startKO(dir);
-    world.emit('hit', { attacker, defender, move, point, dir, damage: dmg, heavy });
+    world.emit('hit', { attacker, defender, move, point, dir, damage: dmg, heavy, counterHit: isCounterHit });
     world.emit('ko', { loser: defender, winner: attacker, dir });
-    return;
+    return 'hit';
   }
 
-  if (move.knockdown) {
-    defender.startKnockdown(dir, kb);
+  const wasJuggled = defender.state === STATE.AIR_JUGGLE;
+  if (wasJuggled) {
+    // --- AIR JUGGLE LANJUTAN: batas maksimal 5 hit (termasuk Launcher) ---
+    defender.juggleHits++;
+    if (defender.juggleHits >= BALANCE.maxJuggleHits || move.knockdown || sigTerminal) {
+      defender.juggleLimitHit = true;
+      defender.startKnockdown(dir, Math.max(3.6, kb * 0.9), BALANCE.juggleKnockdownFrames, Math.max(defender.vy, -1.6));
+    } else {
+      const rawPop = Math.max(1.8, BALANCE.juggleBasePop - (defender.juggleHits - 1) * BALANCE.jugglePopDecay);
+      // Jurus multi-hit & langkah Signature Combo menjaga target di ketinggian nyaman agar tidak melayang terlalu tinggi
+      const pop = (move.hits || 1) > 1 ? Math.max(1.4, rawPop * 0.55)
+        : (attacker.sigActiveStep ? Math.max(1.8, rawPop * 0.72) : rawPop);
+      const jvx = Math.min(2.4, Math.max(0.75, kb * 0.4));
+      defender.startAirJuggle(dir, jvx, pop, false);
+    }
+    world.emit('hit', { attacker, defender, move, point, dir, damage: dmg, heavy, juggle: true, counterHit: isCounterHit });
+    return 'hit';
+  }
+
+  if (move.isLauncher) {
+    const vy = defender.onGround ? move.launchVy : Math.max(5.2, move.launchVy * 0.86);
+    defender.startAirJuggle(dir, move.launchVx, vy, true);
+    world.emit('launch', { attacker, defender, move, point, dir, damage: dmg, counterHit: isCounterHit });
+    return 'launch';
+  }
+
+  if (move.knockdown || (sigTerminal && (move.key === 'style' || move.key === 'cKick'))) {
+    // Finisher berat (U / S+K) menutup combo dengan knockdown bersih agar tidak bisa menjadi infinite
+    defender.startKnockdown(dir, Math.max(3.6, kb));
   } else {
     defender.interruptForStun();
     defender.setState(STATE.HITSTUN);
-    defender.stun = Math.max(8, move.hitstun - (defender.comboTaken - 1) * BALANCE.comboStunDecay);
-    defender.vx = dir * kb;
+    const extraStun = isCounterHit ? BALANCE.counterHitExtraStun : 0;
+    defender.stun = Math.max(8, move.hitstun - (defender.comboTaken - 1) * BALANCE.comboStunDecay) + extraStun;
+    defender.vx = dir * (sigTerminal ? kb * 1.25 : kb);
     if (!defender.onGround) defender.vy = Math.min(defender.vy, -2.2);
   }
 
-  world.emit('hit', { attacker, defender, move, point, dir, damage: dmg, heavy });
+  world.emit('hit', { attacker, defender, move, point, dir, damage: dmg, heavy, counterHit: isCounterHit });
+  return 'hit';
 }
 
 /** Apakah `me` sedang diancam serangan/proyektil lawan? (memicu pose BLOCK) */
@@ -1187,27 +1587,47 @@ export function isThreatened(me, opp, projectiles) {
 
 /**
  * Dorong dua petarung agar tidak saling menumpuk (pushbox).
- * Tidak berlaku saat sedang melompat di atas kepala lawan atau dalam animasi bantingan.
+ * Dilewati saat:
+ *   - salah satu melompat di atas kepala lawan,
+ *   - animasi bantingan (THROW_HOLD),
+ *   - fase berguling TECH_ROLL agar bisa melewati lawan & bertukar sisi.
+ * Saat collision aktif kembali, batas dinding ditangani tegas agar tidak
+ * ada overlap maupun karakter stuck di sudut arena.
  */
 export function separateFighters(a, b) {
   if (a.state === STATE.THROW_HOLD || b.state === STATE.THROW_HOLD) return;
+  if (a.isTechRollingThrough() || b.isTechRollingThrough()) return;
   const ha = a.getHurtbox(), hb = b.getHurtbox();
   const overlapY = a.y > hb.y && b.y > ha.y;
   if (!overlapY) return;
   const minDist = (a.data.body.pushWidth + b.data.body.pushWidth) / 2;
   let dx = b.x - a.x;
   if (Math.abs(dx) >= minDist) return;
-  const dir = dx === 0 ? -a.facing : Math.sign(dx);
-  const push = (minDist - Math.abs(dx));
+
+  // Tentukan arah pemisahan bila x persis sama (hormati arah Tech Roll agar keluar di sisi tujuan)
+  let dir = Math.sign(dx);
+  if (dir === 0) {
+    if (a.state === STATE.TECH_ROLL && a.lastRollDir) dir = -a.lastRollDir;
+    else if (b.state === STATE.TECH_ROLL && b.lastRollDir) dir = b.lastRollDir;
+    else dir = a.x <= STAGE.wallLeft + 2 ? 1 : (a.x >= STAGE.wallRight - 2 ? -1 : -a.facing);
+  }
+  const push = minDist - Math.abs(dx);
   a.x -= dir * push / 2;
   b.x += dir * push / 2;
   a.x = clampX(a.x);
   b.x = clampX(b.x);
+
+  // Jika salah satu menabrak dinding kiri/kanan, dorong petarung satunya ke arah dalam arena
+  // sehingga tidak pernah terjadi overlap atau stuck di sudut.
   dx = b.x - a.x;
   if (Math.abs(dx) < minDist) {
-    if (a.x <= STAGE.wallLeft || a.x >= STAGE.wallRight) b.x = a.x + dir * minDist;
-    else a.x = b.x - dir * minDist;
-    a.x = clampX(a.x);
-    b.x = clampX(b.x);
+    if (a.x <= STAGE.wallLeft) b.x = clampX(a.x + minDist);
+    else if (a.x >= STAGE.wallRight) b.x = clampX(a.x - minDist);
+    else if (b.x <= STAGE.wallLeft) a.x = clampX(b.x + minDist);
+    else if (b.x >= STAGE.wallRight) a.x = clampX(b.x - minDist);
+    else {
+      a.x = clampX(a.x - dir * (minDist - Math.abs(dx)) / 2);
+      b.x = clampX(b.x + dir * (minDist - Math.abs(dx)) / 2);
+    }
   }
 }

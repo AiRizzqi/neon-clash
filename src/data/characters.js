@@ -37,6 +37,32 @@ export const BALANCE = {
   throwSlamFrames: 16,       // durasi animasi bantingan sebelum momen THROW_IMPACT
   knockdownGroundFrames: 22, // lama korban terbaring di lantai saat knockdown
   wakeupInvuln: 8,           // frame kebal singkat saat bangun dari knockdown
+  // --- Sistem Tech Roll (A+Shift / D+Shift saat pemulihan knockdown) ---
+  techRollStartup: 4,        // startup 4 frame
+  techRollActive: 14,        // fase berguling 14 frame (total durasi = 24 frame)
+  techRollRecovery: 6,       // recovery 6 frame
+  techRollInvuln: 12,        // invulnerability hanya pada 12 frame awal
+  techRollMaxDist: 55,       // jarak roll maksimal 55 piksel
+  // --- Sistem Launcher & Air Juggle ---
+  maxJuggleHits: 5,          // maksimal 5 hit dalam 1 rangkaian juggle (termasuk Launcher)
+  juggleBasePop: 4.5,        // daya angkat awal saat korban AIR_JUGGLE terkena serangan lanjutan
+  jugglePopDecay: 0.65,      // pengurangan daya angkat tiap juggle hit (anti infinite)
+  juggleGravityStep: 0.04,   // tambahan gravitasi per juggle hit agar korban makin cepat jatuh
+  juggleKnockdownFrames: 26, // durasi knockdown setelah batas juggle tercapai / jatuh ke lantai
+  // --- Sistem Counter Hit & Perfect Parry ---
+  counterHitDamageMult: 1.15,// bonus damage +15% saat mengenai lawan di fase startup
+  counterHitExtraStun: 4,    // tambahan hitstun +4 frame pada Counter Hit
+  counterHitHitstop: 4,      // tambahan hitstop ekstra agar benturan terasa berat
+  parryWindow: 4,            // jendela Perfect Parry: tepat 4 frame sejak input mundur baru
+  parryCooldown: 16,         // jeda singkat anti-spam Perfect Parry (frame)
+  parryBlockstunRatio: 0.25, // blockstun berkurang drastis agar pemain bisa langsung counterattack
+  parryMinBlockstun: 2,      // minimal blockstun Perfect Parry (frame)
+  parryHitstop: 8,           // jeda dramatis singkat saat Perfect Parry berhasil
+  parryEnergyGain: 6,        // sedikit energi untuk keberhasilan Perfect Parry
+  // --- Sistem Signature Combo (manual hit-confirm + input buffer, anti-infinite) ---
+  maxSigCancels: 4,          // batas maksimal cancel beruntun dalam 1 rangkaian combo
+  sigCancelWindow: 12,       // jendela timing manual (frame) setelah active untuk melanjutkan combo
+  sigFinisherHitstop: 4,     // tambahan hitstop singkat pada finisher Signature Combo
   roundTime: 90,             // detik per ronde
   roundsToWin: 2,            // Best of 3
 };
@@ -182,6 +208,38 @@ function makeCharacter(def) {
     defBreakFrames: ub.defBreakFrames || 0,   // durasi Defense Break (frame)
   };
 
+  // --- Launcher (S + U di tanah) — meluncurkan lawan ke AIR_JUGGLE ---
+  const ln = def.launcher;
+  m.launcher = {
+    key: 'launcher',
+    name: ln.name,
+    label: 'LAUNCHER',
+    stance: 'stand',
+    isLauncher: true,
+    unblockable: false,                   // WAJIB bisa diblok
+    limb: ln.limb || 'hand',
+    color: ln.color || def.colors.accent,
+    vfxType: ln.vfxType || def.id,
+    sfx: ln.sfx || 'swingHeavy',
+    fx: ln.fx,
+    hitW: Math.min(ln.hitW || 36, ln.range - 6),
+    hitY: ln.hitY !== undefined ? ln.hitY : Math.round(-64 * k),
+    hitH: ln.hitH !== undefined ? ln.hitH : Math.round(54 * k),
+    damage: ln.damage,
+    attackRange: ln.range,
+    startupFrames: ln.startup,
+    activeFrames: ln.active,
+    recoveryFrames: ln.recovery,
+    launchVy: ln.launchVy,                // kecepatan angkat vertikal (negatif Y)
+    launchVx: ln.launchVx || 1.5,         // dorongan horizontal ringan agar tetap terjangkau
+    knockback: ln.knockback || 2.2,
+    hitstun: 26,
+    blockstun: ln.blockstun || 13,
+    hitstop: ln.hitstop || 8,
+    energyGain: ln.energyGain ?? 10,
+    lunge: ln.lunge || 1.0,
+  };
+
   // --- Grab / Bantingan jarak dekat (O atau G) ---
   const gr = def.grab;
   m.grab = {
@@ -273,6 +331,21 @@ export const CHARACTERS = {
       impactShake: 5,
       fx: { kind: 'slash', radius: 56, from: -14, to: 14, width: 7, life: 14, oy: -38, ox: 12, color: '#00f0ff' },
     },
+    // KAZE — RISING CRESCENT (S + U): tebasan pedang vertikal cepat ke atas
+    launcher: {
+      name: 'RISING CRESCENT', vfxType: 'kaze', color: '#00f0ff', limb: 'sword', sfx: 'swingMid',
+      damage: 7, range: 54, hitW: 38, hitY: -82, hitH: 74,
+      startup: 10, active: 4, recovery: 16,
+      launchVy: 6.3, launchVx: 1.4, lunge: 1.0, knockback: 2.0, blockstun: 12, hitstop: 7, energyGain: 10,
+      fx: { kind: 'slash', radius: 52, from: 70, to: -95, width: 7, life: 15, oy: -34, ox: 10, color: '#00f0ff' },
+    },
+    // Signature Combos KAZE (manual hit-confirm, token: J, K, SK, U, SU)
+    signatureCombos: [
+      { id: 'swift_fang',        name: 'SWIFT FANG',        notation: 'J > J > K',         steps: ['J', 'J', 'K'] },
+      { id: 'rising_phantom',    name: 'RISING PHANTOM',    notation: 'S+U > J > U',       steps: ['SU', 'J', 'U'] },
+      { id: 'crescent_rush',     name: 'CRESCENT RUSH',     notation: 'J > K > U',         steps: ['J', 'K', 'U'] },
+      { id: 'phantom_execution', name: 'PHANTOM EXECUTION', notation: 'S+U > J > K > U',   steps: ['SU', 'J', 'K', 'U'] },
+    ],
     // KAZE — PHANTOM REVERSAL: tukar posisi + tebasan energi cyan
     grab: {
       name: 'PHANTOM REVERSAL', throwType: 'phantom_reversal',
@@ -354,6 +427,21 @@ export const CHARACTERS = {
       defBreakAmount: 15, defBreakFrames: 210,
       fx: { kind: 'slash', radius: 44, from: -55, to: 55, width: 9, life: 16, oy: -36, ox: 12, color: '#ffe14a', ring: true },
     },
+    // VOLT — THUNDER UPPERCUT (S + U): uppercut listrik, mengangkat lawan paling tinggi
+    launcher: {
+      name: 'THUNDER UPPERCUT', vfxType: 'volt', color: '#ffe14a', limb: 'hand', sfx: 'swingHeavy',
+      damage: 9, range: 44, hitW: 32, hitY: -86, hitH: 76,
+      startup: 12, active: 4, recovery: 20,
+      launchVy: 7.1, launchVx: 1.2, lunge: 1.2, knockback: 2.0, blockstun: 13, hitstop: 8, energyGain: 10,
+      fx: { kind: 'slash', radius: 44, from: 80, to: -85, width: 7, life: 14, oy: -34, ox: 10, color: '#ffe14a' },
+    },
+    // Signature Combos VOLT
+    signatureCombos: [
+      { id: 'street_rush',      name: 'STREET RUSH',      notation: 'J > J > K',           steps: ['J', 'J', 'K'] },
+      { id: 'thunder_rising',   name: 'THUNDER RISING',   notation: 'J > S+U',             steps: ['J', 'SU'] },
+      { id: 'electric_barrage', name: 'ELECTRIC BARRAGE', notation: 'J > J > U',           steps: ['J', 'J', 'U'] },
+      { id: 'thunder_breaker',  name: 'THUNDER BREAKER',  notation: 'J > J > S+U > K > U', steps: ['J', 'J', 'SU', 'K', 'U'] },
+    ],
     // VOLT — THUNDER SUPLEX: suplex ke belakang + percikan listrik + knockdown lebih lama
     grab: {
       name: 'THUNDER SUPLEX', throwType: 'thunder_suplex',
@@ -435,6 +523,21 @@ export const CHARACTERS = {
       defBreakAmount: 12, defBreakFrames: 240,
       fx: { kind: 'slash', radius: 66, from: 82, to: -6, width: 8, life: 16, oy: -12, ox: 4, color: '#ff2bd6', ring: true },
     },
+    // SORA — SKY REAPER (S + U): tendangan berputar ke atas dengan sedikit gerakan maju
+    launcher: {
+      name: 'SKY REAPER', vfxType: 'sora', color: '#ff2bd6', limb: 'foot', sfx: 'swingMid',
+      damage: 7, range: 48, hitW: 34, hitY: -82, hitH: 72,
+      startup: 11, active: 5, recovery: 17,
+      launchVy: 6.5, launchVx: 1.5, lunge: 2.4, knockback: 2.2, blockstun: 12, hitstop: 7, energyGain: 10,
+      fx: { kind: 'slash', radius: 48, from: 85, to: -105, width: 7, life: 15, oy: -34, ox: 8, color: '#ff2bd6' },
+    },
+    // Signature Combos SORA
+    signatureCombos: [
+      { id: 'moon_kick',       name: 'MOON KICK',       notation: 'K > K > S+K',     steps: ['K', 'K', 'SK'] },
+      { id: 'sky_dance',       name: 'SKY DANCE',       notation: 'S+U > K > U',     steps: ['SU', 'K', 'U'] },
+      { id: 'crescent_flow',   name: 'CRESCENT FLOW',   notation: 'K > J > K',       steps: ['K', 'J', 'K'] },
+      { id: 'celestial_storm', name: 'CELESTIAL STORM', notation: 'S+U > K > K > U', steps: ['SU', 'K', 'K', 'U'] },
+    ],
     // SORA — CELESTIAL SPIN: putaran akrobatik + arah lempar A/D + tendangan penutup magenta
     grab: {
       name: 'CELESTIAL SPIN', throwType: 'celestial_spin',
@@ -517,6 +620,21 @@ export const CHARACTERS = {
       impactShake: 9, explosionFx: true,
       fx: { kind: 'slash', radius: 60, from: -115, to: 35, width: 10, life: 18, oy: -42, ox: 12, color: '#ff3b30', ring: true },
     },
+    // TITAN-X — HYDRAULIC UPLIFT (S + U): pukulan piston hidrolik ke atas, terkuat tetapi lambat
+    launcher: {
+      name: 'HYDRAULIC UPLIFT', vfxType: 'titan', color: '#ff3b30', limb: 'hand', sfx: 'swingHeavy',
+      damage: 12, range: 58, hitW: 42, hitY: -88, hitH: 80,
+      startup: 17, active: 5, recovery: 25,
+      launchVy: 6.8, launchVx: 1.6, lunge: 1.1, knockback: 2.6, blockstun: 15, hitstop: 10, energyGain: 12,
+      fx: { kind: 'slash', radius: 54, from: 75, to: -80, width: 9, life: 16, oy: -40, ox: 12, color: '#ff3b30', ring: true },
+    },
+    // Signature Combos TITAN-X
+    signatureCombos: [
+      { id: 'iron_crusher',          name: 'IRON CRUSHER',          notation: 'J > K',           steps: ['J', 'K'] },
+      { id: 'hydraulic_smash',       name: 'HYDRAULIC SMASH',       notation: 'J > S+U',         steps: ['J', 'SU'] },
+      { id: 'titan_barrage',         name: 'TITAN BARRAGE',         notation: 'S+U > J > K',     steps: ['SU', 'J', 'K'] },
+      { id: 'overdrive_destruction', name: 'OVERDRIVE DESTRUCTION', notation: 'S+U > J > K > U', steps: ['SU', 'J', 'K', 'U'] },
+    ],
     // TITAN-X — TITAN CRUSH: cengkeram lengan robot, angkat tinggi, hantam masif + shockwave merah
     grab: {
       name: 'TITAN CRUSH', throwType: 'titan_crush',

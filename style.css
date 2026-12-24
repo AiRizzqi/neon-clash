@@ -93,8 +93,9 @@ canvas {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 14px;
+  gap: 12px;
 }
+.title-sub-btns { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
 .title-ui .hint { margin: 0; font-size: clamp(10px, 1.6vmin, 13px); color: var(--dim); text-align: center; text-shadow: 0 1px 0 #000; }
 
 .modal {

@@ -31,7 +31,7 @@ export class Menus {
     this.screen = 'title';
     this.time = 0;
 
-    this.sel = { p1: null, p2: null, arena: 'dojo', difficulty: 'normal' };
+    this.sel = { p1: null, p2: null, arena: 'dojo', difficulty: 'normal', mode: 'versus' };
     this.phase = 'p1';           // sedang memilih 'p1' atau 'p2'
     this.focusChar = CHARACTER_LIST[0].id;
     this.cards = {};
@@ -59,8 +59,9 @@ export class Menus {
     if (first && name !== 'match') first.focus({ preventScroll: true });
   }
 
-  /** Mulai alur pilih karakter dari awal. */
-  startSelect() {
+  /** Mulai alur pilih karakter dari awal (mode: 'versus' | 'training'). */
+  startSelect(mode = 'versus') {
+    this.sel.mode = mode;
     this.phase = 'p1';
     this.sel.p1 = null; this.sel.p2 = null;
     this.setPhaseUI();
@@ -70,10 +71,11 @@ export class Menus {
 
   setPhaseUI() {
     const p1 = this.phase === 'p1';
-    $('#select-title').textContent = p1 ? 'PILIH KARAKTERMU' : 'PILIH LAWAN (AI)';
+    const tr = this.sel.mode === 'training';
+    $('#select-title').textContent = p1 ? (tr ? 'TRAINING: PILIH KARAKTERMU' : 'PILIH KARAKTERMU') : (tr ? 'TRAINING: PILIH DUMMY' : 'PILIH LAWAN (AI)');
     $('#select-step').textContent = p1 ? '1/3' : '2/3';
     $('#btn-random').hidden = p1;
-    $('#btn-confirm').textContent = p1 ? 'PILIH KARAKTER INI' : 'LAWAN INI';
+    $('#btn-confirm').textContent = p1 ? 'PILIH KARAKTER INI' : (tr ? 'PILIH DUMMY INI' : 'LAWAN INI');
     for (const id in this.cards) this.cards[id].classList.toggle('is-p1', this.sel.p1 === id);
   }
 
@@ -129,6 +131,7 @@ export class Menus {
       <div class="info-block"><span class="tag st">KHAS (U)</span>${c.moves.style.name}</div>
       <div class="info-block"><span class="tag ub">UNBLOCK (I)</span>${c.moves.unblock.name}</div>
       <div class="info-block"><span class="tag sp">SPESIAL (L)</span>${c.moves.special.name}</div>
+      <div class="info-block"><span class="tag good">COMBO</span>${(c.signatureCombos || []).map((x) => `${x.name} (${x.notation})`).join(' &middot; ')}</div>
       <div class="info-block"><span class="tag good">KUAT</span>${c.info.strengths}</div>
       <div class="info-block"><span class="tag bad">LEMAH</span>${c.info.weaknesses}</div>
       <div class="info-block">Unggul vs: ${c.info.strongVs.map((i) => chip(i, '#39ff88')).join('')}
@@ -216,7 +219,8 @@ export class Menus {
     window.addEventListener('pointerdown', unlock, { passive: true });
     window.addEventListener('keydown', unlock);
 
-    $('#btn-start').addEventListener('click', () => { this.audio.unlock(); this.audio.play('confirm'); this.startSelect(); });
+    $('#btn-start').addEventListener('click', () => { this.audio.unlock(); this.audio.play('confirm'); this.startSelect('versus'); });
+    $('#btn-training')?.addEventListener('click', () => { this.audio.unlock(); this.audio.play('confirm'); this.startSelect('training'); });
     $('#btn-controls').addEventListener('click', () => { this.audio.play('select'); $('#controls-modal').hidden = false; $('#btn-controls-close').focus(); });
     $('#btn-controls-close').addEventListener('click', () => { this.audio.play('back'); $('#controls-modal').hidden = true; $('#btn-start').focus(); });
 
@@ -237,7 +241,7 @@ export class Menus {
     $('#arena-back').addEventListener('click', () => { this.audio.play('back'); this.phase = 'p2'; this.setPhaseUI(); this.show('select'); this.setFocusChar(this.sel.p2 || this.focusChar, true); });
     $('#btn-fight').addEventListener('click', () => {
       this.audio.play('confirm');
-      this.onStartMatch({ p1: this.sel.p1, p2: this.sel.p2, arena: this.sel.arena, difficulty: this.sel.difficulty });
+      this.onStartMatch({ p1: this.sel.p1, p2: this.sel.p2, arena: this.sel.arena, difficulty: this.sel.difficulty, mode: this.sel.mode });
     });
 
     $('#btn-rematch').addEventListener('click', () => { this.audio.play('confirm'); this.onStartMatch({ ...this.lastCfg }); });

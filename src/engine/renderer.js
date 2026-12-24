@@ -671,6 +671,39 @@ export class Renderer {
     if (f.state === STATE.THROW_BREAK_WINDOW) {
       drawText(ctx, 'J!', Math.round(f.x), Math.round(f.y - data.body.height - 12), { color: '#00f0ff', scale: 1, align: 'center', shadow: '#000' });
     }
+
+    // Efek perisai cyan berkilau di depan karakter saat PERFECT PARRY berhasil
+    if (f.parryFlash > 0) {
+      const k = f.parryFlash / 14;
+      const sx = Math.round(f.x + f.facing * (data.body.width * 0.65));
+      const sy = Math.round(f.y - data.body.height * 0.52);
+      const r = Math.round(18 + (1 - k) * 6);
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (let a = -1.15; a <= 1.15; a += 0.1) {
+        const px = Math.round(sx + f.facing * Math.cos(a) * (r * 0.45));
+        const py = Math.round(sy + Math.sin(a) * r);
+        ctx.globalAlpha = k * 0.35; ctx.fillStyle = '#00f0ff';
+        ctx.fillRect(px - 2, py - 2, 5, 5);
+        ctx.globalAlpha = k * 0.95; ctx.fillStyle = '#b6fbff';
+        ctx.fillRect(px - 1, py - 1, 3, 3);
+        ctx.globalAlpha = k; ctx.fillStyle = '#ffffff';
+        ctx.fillRect(px, py, 1, 1);
+      }
+      ctx.restore();
+    }
+
+    // Kilatan aksen emas/merah tipis saat terkena Counter Hit
+    if (f.counterFlash > 0) {
+      const hb = f.getHurtbox();
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = (f.counterFlash / 10) * 0.45;
+      ctx.strokeStyle = '#ffe14a';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(Math.round(hb.x) - 1, Math.round(hb.y) - 1, Math.round(hb.w) + 2, Math.round(hb.h) + 2);
+      ctx.restore();
+    }
   }
 
   drawProjectile(ctx, p, t) {
@@ -717,20 +750,28 @@ export class Renderer {
     drawText(ctx, p2.name, 466, 24, { color: p2.data.colors.accent, shadow: '#000', align: 'right' });
     drawText(ctx, 'CPU', 466 - textWidth(p2.name) - 6, 24, { color: '#8a8aa8', shadow: '#000', align: 'right' });
 
-    // Timer
+    // Timer (atau badge TRAINING di Training Mode)
     const sec = Math.max(0, Math.ceil(match.timer / 60));
-    const low = sec <= 10 && match.phase === 'fight';
+    const low = !match.training && sec <= 10 && match.phase === 'fight';
     ctx.fillStyle = '#05050f'; ctx.fillRect(212, 6, 56, 26);
-    ctx.fillStyle = low && (t >> 3) % 2 ? '#ff3b4a' : '#3a3a66';
+    ctx.fillStyle = match.training ? '#00f0ff' : (low && (t >> 3) % 2 ? '#ff3b4a' : '#3a3a66');
     ctx.fillRect(212, 6, 56, 1); ctx.fillRect(212, 31, 56, 1); ctx.fillRect(212, 6, 1, 26); ctx.fillRect(267, 6, 1, 26);
-    drawText(ctx, String(sec).padStart(2, '0'), 240, 11, { color: low ? '#ff5a66' : '#ffffff', scale: 3, align: 'center', glow: low ? '#ff3b4a' : '#6a6aff' });
-
-    // Indikator ronde (Best of 3): bulatan = ronde yang dimenangkan
-    for (let i = 0; i < BALANCE.roundsToWin; i++) {
-      this.drawPip(ctx, 220 - i * 11, 36, p1.data.colors.accent, i < match.wins[0]);
-      this.drawPip(ctx, 260 + i * 11, 36, p2.data.colors.accent, i < match.wins[1]);
+    if (match.training) {
+      drawText(ctx, 'TRAIN', 240, 15, { color: '#00f0ff', scale: 1, align: 'center', glow: '#00f0ff' });
+    } else {
+      drawText(ctx, String(sec).padStart(2, '0'), 240, 11, { color: low ? '#ff5a66' : '#ffffff', scale: 3, align: 'center', glow: low ? '#ff3b4a' : '#6a6aff' });
     }
-    drawText(ctx, 'ROUND ' + match.round, 240, 45, { color: '#7a7a9a', align: 'center', shadow: '#000' });
+
+    // Indikator ronde (Best of 3) — disembunyikan di Training Mode
+    if (!match.training) {
+      for (let i = 0; i < BALANCE.roundsToWin; i++) {
+        this.drawPip(ctx, 220 - i * 11, 36, p1.data.colors.accent, i < match.wins[0]);
+        this.drawPip(ctx, 260 + i * 11, 36, p2.data.colors.accent, i < match.wins[1]);
+      }
+      drawText(ctx, 'ROUND ' + match.round, 240, 45, { color: '#7a7a9a', align: 'center', shadow: '#000' });
+    } else {
+      drawText(ctx, 'TRAINING MODE', 240, 38, { color: '#6ad8ff', align: 'center', shadow: '#000' });
+    }
 
     // Indikator Defense Break: ikon perisai retak + timer kecil di dekat HP bar
     this.drawDefBreakBadge(ctx, p1, 14, 41, 1);
@@ -742,6 +783,31 @@ export class Renderer {
         const sc = f.comboTimer > 70 ? 3 : 2;
         drawText(ctx, f.comboHits + ' HIT', side > 0 ? 16 : 464, 62, { color: '#ffe14a', scale: sc, align: side > 0 ? 'left' : 'right', shadow: '#000', glow: '#ff8a00' });
       }
+    }
+
+    // Banner nama Signature Combo saat berhasil
+    if (match.lastSigCombo) {
+      const sc = match.lastSigCombo;
+      const alpha = Math.min(1, sc.timer / 20);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      drawText(ctx, sc.name + '!', W / 2, 56, { color: sc.color, scale: 2, align: 'center', shadow: '#000', glow: sc.color });
+      drawText(ctx, sc.notation, W / 2, 73, { color: '#e6e8ff', scale: 1, align: 'center', shadow: '#000' });
+      ctx.restore();
+    }
+
+    // Daftar panduan Signature Combo di Training Mode (pojok kiri atas bawah energi)
+    if (match.training && p1.data.signatureCombos) {
+      const list = p1.data.signatureCombos;
+      ctx.fillStyle = 'rgba(5,5,15,0.62)';
+      ctx.fillRect(8, 86, 174, 12 + list.length * 10);
+      drawText(ctx, p1.name + ' COMBOS:', 12, 89, { color: p1.data.colors.accent, shadow: '#000' });
+      list.forEach((c, idx) => {
+        const active = match.lastSigCombo && match.lastSigCombo.name === c.name;
+        drawText(ctx, c.notation + ' - ' + c.name, 12, 99 + idx * 10, {
+          color: active ? '#ffe14a' : '#cfd3ff', shadow: '#000',
+        });
+      });
     }
   }
 

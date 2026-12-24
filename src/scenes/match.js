@@ -32,8 +32,9 @@ export class Match {
     this.settings = svc.settings;
 
     this.arena = ARENAS[cfg.arena];
+    this.training = cfg.mode === 'training';
     this.fighters = [new Fighter(CHARACTERS[cfg.p1], 0), new Fighter(CHARACTERS[cfg.p2], 1)];
-    this.ai = new AIController(this.fighters[1], this.fighters[0], cfg.difficulty);
+    this.ai = this.training ? null : new AIController(this.fighters[1], this.fighters[0], cfg.difficulty);
     this.vfx = new VFX();
     this.world = {
       hitstop: 0,
@@ -49,6 +50,9 @@ export class Match {
     this.frameCount = 0;
     this.bgTime = 0;
     this.banner = null;
+    this.lastSigCombo = null; // { name, notation, color, timer } untuk HUD Signature Combo
+    this.dummyIdleFrames = 0; // jeda setelah kombo sebelum dummy berjalan balik ke tengah
+    this.dummyReturning = false;
     this.timer = BALANCE.roundTime * 60;
     this.koWinner = null;
     this.announceT = 0;
@@ -56,16 +60,21 @@ export class Match {
     this.lastDeny = -99;
 
     this.startRound();
-    this.audio.startMusic(this.arena.music);
+    this.audio.playMusic('battle', this.arena.music);
   }
 
-  destroy() { this.audio.stopMusic(); }
+  destroy() {
+    this.audio.setMusicDuck(false);
+    this.audio.setBattleTension(false);
+    this.audio.stopMusic();
+  }
 
   get timeScale() { return this.paused ? 0 : this.vfx.timeScale; }
 
   togglePause() {
     if (this.phase === 'matchEnd') return;
     this.paused = !this.paused;
+    this.audio.setMusicDuck(this.paused);
   }
 
   /* ------------------------------------------------------------------
@@ -78,12 +87,19 @@ export class Match {
     this.world.projectiles.length = 0;
     this.world.hitstop = 0;
     this.vfx.clear();
-    this.ai.reset();
+    if (this.ai) this.ai.reset();
     this.timer = BALANCE.roundTime * 60;
-    this.phase = 'intro';
+    this.phase = this.training ? 'fight' : 'intro';
     this.phaseFrame = 0;
-    this.banner = null;
+    this.banner = this.training ? { age: 0, text: 'TRAINING', color: '#00f0ff', scale: 5, sub: 'LATIHAN SIGNATURE COMBO' } : null;
+    this.lastSigCombo = null;
+    this.dummyIdleFrames = 0;
+    this.dummyReturning = false;
     this.koWinner = null;
+    if (this.training) {
+      a.energy = BALANCE.maxEnergy;
+      b.energy = BALANCE.maxEnergy;
+    }
   }
 
   setBanner(b) { this.banner = { age: 0, ...b }; }
@@ -148,6 +164,7 @@ export class Match {
     if (this.paused) return;
     this.frameCount++;
     if (this.banner) this.banner.age++;
+    if (this.lastSigCombo && --this.lastSigCombo.timer <= 0) this.lastSigCombo = null;
 
     // HITSTOP: logika dibekukan beberapa frame saat pukulan kena -> terasa berbobot
     if (this.world.hitstop > 0) {
@@ -172,7 +189,11 @@ export class Match {
     const raw = this.input.readPlayer(); // selalu dibaca agar antrean tombol terkuras
     const fighting = this.phase === 'fight';
     const in1 = fighting ? raw : EMPTY_INPUT;
-    const in2 = fighting ? this.ai.update(this.world) : EMPTY_INPUT;
+    let in2 = EMPTY_INPUT;
+    if (fighting) {
+      if (this.ai) in2 = this.ai.update(this.world);
+      else if (this.training) in2 = this.getTrainingDummyInput(f1, f2);
+    }
 
     // --- Update petarung, proyektil, tabrakan badan ---
     // Bergantian urutan update tiap frame agar P1 dan P2 adil (tanpa bias frame pertama)
@@ -190,8 +211,32 @@ export class Match {
     this.updateTrails();
     this.vfx.update();
 
-    // --- K.O. / waktu habis ---
+    // --- Training Mode: pulihkan HP & energi otomatis saat kombo selesai (tanpa K.O./Time Up) ---
+    if (this.training) {
+      for (const f of this.fighters) {
+        if (f.state === STATE.KO) {
+          f.hp = f.maxHp;
+          f.setState(STATE.IDLE);
+        }
+        const resting = f.state === STATE.IDLE || (f === f2 && f.state === STATE.WALK);
+        const calm = f === f2 ? this.dummyIdleFrames > 45 : f.stateFrame > 45;
+        if (f.hp < f.maxHp && resting && f.comboTaken === 0 && calm) {
+          f.hp = Math.min(f.maxHp, f.hp + 4);
+        }
+        if (f.energy < BALANCE.maxEnergy && resting) {
+          f.energy = Math.min(BALANCE.maxEnergy, f.energy + 1.5);
+        }
+      }
+      return;
+    }
+
+    // --- K.O. / waktu habis & intensitas musik klimaks ---
     if (this.phase === 'fight') {
+      const need = BALANCE.roundsToWin;
+      const isFinalRound = this.wins[0] === need - 1 && this.wins[1] === need - 1;
+      const lowHp = (f1.hp / f1.maxHp) <= 0.30 || (f2.hp / f2.maxHp) <= 0.30;
+      this.audio.setBattleTension(isFinalRound || lowHp);
+
       const k0 = f1.state === STATE.KO, k1 = f2.state === STATE.KO;
       if (k0 || k1) this.startKO(k0, k1);
       else {
@@ -202,7 +247,40 @@ export class Match {
           this.beginAnnounce('TIME UP', w, '#ffe14a');
         }
       }
+    } else if (this.phase === 'intro') {
+      const need = BALANCE.roundsToWin;
+      this.audio.setBattleTension(this.wins[0] === need - 1 && this.wins[1] === need - 1);
     }
+  }
+
+  /**
+   * Input dummy Training Mode: setelah kombo selesai, dummy berjalan kembali
+   * ke tengah arena (x = 240) lalu diam agar tidak terus mentok di dinding.
+   * Berhenti sejenak bila pemain menyerang agar tidak tidak sengaja menangkis/parry.
+   */
+  getTrainingDummyInput(p1, dummy) {
+    const centerX = STAGE.width / 2;
+    const free = (dummy.state === STATE.IDLE || dummy.state === STATE.WALK) && dummy.comboTaken === 0;
+    if (!free) {
+      this.dummyIdleFrames = 0;
+      this.dummyReturning = false;
+      return EMPTY_INPUT;
+    }
+    this.dummyIdleFrames++;
+
+    const distCenter = centerX - dummy.x;
+    if (!this.dummyReturning && this.dummyIdleFrames > 40 && Math.abs(distCenter) > 32) {
+      this.dummyReturning = true;
+    }
+    if (this.dummyReturning && Math.abs(distCenter) <= 10) {
+      this.dummyReturning = false;
+    }
+
+    // Jika pemain sedang menyerang atau ada proyektil mengarah, berhenti sejenak agar tidak auto-block/parry
+    if (!this.dummyReturning || p1.isAttacking() || this.world.projectiles.length > 0) {
+      return EMPTY_INPUT;
+    }
+    return distCenter < 0 ? { ...EMPTY_INPUT, left: true } : { ...EMPTY_INPUT, right: true };
   }
 
   introTitle() {
@@ -255,6 +333,13 @@ export class Match {
       case 'dash':
         audio.play('dash');
         vfx.dust(e.fighter.x, e.fighter.y, 7, -e.fighter.dashDir);
+        break;
+      case 'techRollStart':
+        audio.play('dash');
+        vfx.techRollFx(e.fighter.x, e.fighter.y, e.dir, e.fighter.data.id, true);
+        break;
+      case 'techRollTrail':
+        vfx.techRollFx(e.fighter.x, e.fighter.y, e.dir, e.fighter.data.id, false);
         break;
       case 'deny':
         if (this.frameCount - this.lastDeny > 20) { this.lastDeny = this.frameCount; audio.play('deny'); }
@@ -341,14 +426,37 @@ export class Match {
         if (fx) {
           const col = fx.color && fx.color.startsWith('#') ? fx.color : f.data.colors[fx.color || 'accent'];
           const oy = fx.oy ?? -32;
-          // Balik arah lengkung slash saat variasi serangan (attackAlt === 1) agar serasi dengan pose
-          const rev = f.attackAlt === 1 && (m.limb === 'sword' || m.key === 'style');
+          // Balik arah lengkung slash saat variasi serangan (attackAlt === 1), kecuali Launcher (selalu ke atas)
+          const rev = !m.isLauncher && f.attackAlt === 1 && (m.limb === 'sword' || m.key === 'style');
           vfx.slash(f.x + f.facing * (fx.ox ?? 6), f.y + oy, f.facing, {
             r: fx.radius, from: rev ? fx.to : fx.from, to: rev ? fx.from : fx.to, w: fx.width, color: col, life: fx.life,
           });
           if (fx.ring) vfx.ring(f.x + f.facing * 20, f.y - 6, col, 4, 38, 14);
         }
+        if (m.isLauncher) {
+          vfx.launcherBurst(f.x + f.facing * 16, f.y - 26, f.facing, m.vfxType, m.color, false);
+          vfx.dust(f.x, f.y, 6, -f.facing);
+        }
         if (m.rush || m.dashSpeed) vfx.dust(f.x, f.y, 8, -f.facing);
+        break;
+      }
+      case 'launch': {
+        // Launcher mengenai lawan -> efek peluncuran unik tiap karakter + popup LAUNCH!
+        const { attacker, defender, move, point, dir, counterHit } = e;
+        const col = move.color || attacker.data.colors.accent;
+        vfx.launcherBurst(point.x, point.y, dir, move.vfxType, col, true);
+        vfx.hitSparks(point.x, point.y, col, 2, dir);
+        if (counterHit) {
+          vfx.counterHit(point.x, point.y, dir, defender.x, defender.y - defender.data.body.height - 22);
+          audio.play('counterHit');
+          vfx.shake(7, 13);
+          vfx.flash(0.18, '#ffe14a');
+        } else {
+          vfx.popup(defender.x, defender.y - defender.data.body.height - 14, 'LAUNCH!', col, 36);
+          audio.play('hitHeavy');
+          vfx.shake(move.vfxType === 'titan' ? 6 : 4, 11);
+          vfx.flash(0.12, col);
+        }
         break;
       }
       case 'projectile':
@@ -366,14 +474,41 @@ export class Match {
         break;
       }
       case 'hit': {
-        const { attacker, move, point, dir, heavy } = e;
+        const { attacker, defender, move, point, dir, heavy, counterHit } = e;
         const col = move.unblockable ? (move.color || attacker.data.colors.accent) : attacker.data.colors.accent;
         vfx.hitSparks(point.x, point.y, col, heavy ? 2 : 1, dir);
         if (move.explosionFx) vfx.explosion(point.x, point.y, col, 26);
-        audio.play(heavy ? 'hitHeavy' : 'hitLight');
-        vfx.shake(move.unblockable ? (move.impactShake || 6) : (heavy ? 4 : 2), heavy ? 11 : 6);
-        if (heavy) vfx.flash(move.unblockable ? 0.18 : 0.1, move.unblockable ? col : '#ffffff');
-        if (move.unblockable) vfx.popup(e.defender.x, e.defender.y - e.defender.data.body.height - 16, (move.name || 'UNBLOCKABLE') + '!', col, 44);
+        if (counterHit) {
+          vfx.counterHit(point.x, point.y, dir, defender.x, defender.y - defender.data.body.height - 18);
+          audio.play('counterHit');
+          vfx.shake(heavy ? 6 : 4, 12);
+          vfx.flash(0.16, '#ffe14a');
+        } else {
+          audio.play(heavy ? 'hitHeavy' : 'hitLight');
+          vfx.shake(move.unblockable ? (move.impactShake || 6) : (heavy ? 4 : 2), heavy ? 11 : 6);
+          if (heavy) vfx.flash(move.unblockable ? 0.18 : 0.1, move.unblockable ? col : '#ffffff');
+          if (move.unblockable) vfx.popup(defender.x, defender.y - defender.data.body.height - 16, (move.name || 'UNBLOCKABLE') + '!', col, 44);
+        }
+        break;
+      }
+      case 'perfectParry': {
+        // Perisai cyan + popup "PERFECT PARRY!" + denting audio
+        const { defender, point, dir } = e;
+        vfx.perfectParry(point.x, point.y, dir, defender.x, defender.y - defender.data.body.height - 16);
+        audio.play('perfectParry');
+        vfx.shake(2, 6);
+        vfx.flash(0.14, '#00f0ff');
+        break;
+      }
+      case 'signatureCombo': {
+        // Finisher unik Signature Combo: efek warna karakter + nama combo di atas karakter & HUD
+        const { attacker, defender, combo, point, dir } = e;
+        const col = attacker.data.colors.accent;
+        vfx.signatureFinisher(point.x, point.y, dir, attacker.data.id, col, combo.name, defender.x, defender.y - defender.data.body.height - 24);
+        audio.play('confirm');
+        vfx.shake(attacker.data.id === 'titan' ? 7 : 5, 13);
+        vfx.flash(0.16, col);
+        this.lastSigCombo = { name: combo.name, notation: combo.notation, color: col, timer: 130 };
         break;
       }
       case 'block':

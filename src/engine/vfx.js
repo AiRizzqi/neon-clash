@@ -289,6 +289,222 @@ export class VFX {
     this.popup(x, y - 16, 'DEFENSE BROKEN!', color, 58);
   }
 
+  /** Efek benturan khusus COUNTER HIT (percikan merah-emas tajam + popup "COUNTER HIT!"). */
+  counterHit(x, y, dir, textX, textY) {
+    for (let i = 0; i < 20; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = 1.6 + Math.random() * 4.4;
+      this.particle({
+        x, y, vx: Math.cos(a) * sp + dir * 1.3, vy: Math.sin(a) * sp - 0.5, g: 0.07, drag: 0.95,
+        life: 16 + Math.random() * 14, size: i % 3 === 0 ? 3 : 2,
+        color: i % 3 === 0 ? '#ffffff' : (i % 2 ? '#ffe14a' : '#ff3b30'), glow: true,
+      });
+    }
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + (Math.random() - 0.5) * 0.25;
+      this.slashes.push({
+        kind: 'line', x, y, ang: a, len: 18 + Math.random() * 16,
+        life: 9, maxLife: 9, color: i % 2 ? '#ffe14a' : '#ff3b30', w: 2,
+      });
+    }
+    this.ring(x, y, '#ff3b30', 3, 32, 13);
+    this.ring(x, y, '#ffe14a', 2, 20, 10);
+    this.popup(textX ?? x, textY ?? (y - 24), 'COUNTER HIT!', '#ffe14a', 46);
+  }
+
+  /** Efek perisai cyan & kilau tajam saat PERFECT PARRY berhasil. */
+  perfectParry(x, y, dir, textX, textY) {
+    for (let i = 0; i < 22; i++) {
+      const a = (Math.random() - 0.5) * 2.8 + (dir > 0 ? Math.PI : 0);
+      const sp = 1.5 + Math.random() * 4.0;
+      this.particle({
+        x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 0.4, g: 0.04, drag: 0.94,
+        life: 14 + Math.random() * 12, size: i % 3 === 0 ? 3 : 2,
+        color: i % 3 === 0 ? '#ffffff' : (i % 2 ? '#00f0ff' : '#b6fbff'), glow: true,
+      });
+    }
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      this.slashes.push({
+        kind: 'line', x, y, ang: a, len: 16 + Math.random() * 12,
+        life: 8, maxLife: 8, color: i % 2 ? '#ffffff' : '#00f0ff', w: 2,
+      });
+    }
+    this.ring(x, y, '#00f0ff', 4, 34, 14);
+    this.ring(x, y, '#ffffff', 2, 22, 10);
+    this.popup(textX ?? x, textY ?? (y - 26), 'PERFECT PARRY!', '#00f0ff', 48);
+  }
+
+  /**
+   * Finisher visual unik Signature Combo sesuai warna karakter + popup nama combo:
+   *   kaze  : Cross-Slash cyan ganda
+   *   volt  : Ledakan petir kuning melingkar
+   *   sora  : Pusaran lengkung ganda magenta
+   *   titan : Gelombang kejut plasma merah-hijau masif
+   */
+  signatureFinisher(x, y, dir, charId, color, comboName, textX, textY) {
+    if (charId === 'kaze') {
+      this.slash(x, y, dir, { r: 52, from: -120, to: 55, w: 8, color: '#00f0ff', life: 16 });
+      this.slash(x, y, dir, { r: 44, from: 60, to: -110, w: 6, color: '#b6fbff', life: 15 });
+      this.ring(x, y, '#00f0ff', 4, 42, 15);
+    } else if (charId === 'volt') {
+      for (let i = 0; i < 12; i++) {
+        const ang = (i / 12) * Math.PI * 2 + (Math.random() - 0.5) * 0.2;
+        this.slashes.push({ kind: 'line', x, y, ang, len: 20 + Math.random() * 18, life: 11, maxLife: 11, color: i % 2 ? '#ffffff' : '#ffe14a', w: 2 });
+      }
+      this.ring(x, y, '#ffe14a', 5, 44, 15);
+      this.ring(x, y, '#ffae00', 3, 28, 12);
+    } else if (charId === 'sora') {
+      this.slash(x, y, dir, { r: 46, from: 110, to: -120, w: 7, color: '#ff2bd6', life: 16 });
+      this.slash(x, y - 6, dir, { r: 34, from: -140, to: 80, w: 5, color: '#c77dff', life: 14 });
+      this.ring(x, y, '#ff2bd6', 4, 46, 16);
+    } else {
+      // TITAN-X: gelombang kejut merah-hijau plasma
+      this.ring(x, y, '#ff3b30', 6, 56, 18);
+      this.ring(x, y, '#39ff88', 4, 36, 14);
+      this.ring(x, y, '#ffffff', 2, 22, 10);
+    }
+    for (let i = 0; i < 24; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = 1.6 + Math.random() * 4.6;
+      this.particle({
+        x, y, vx: Math.cos(a) * sp + dir * 1.1, vy: Math.sin(a) * sp - 0.8, g: 0.07, drag: 0.96,
+        life: 18 + Math.random() * 16, size: i % 3 === 0 ? 3 : 2,
+        color: i % 4 === 0 ? '#ffffff' : color, glow: true,
+      });
+    }
+    this.popup(textX ?? x, textY ?? (y - 30), comboName + '!', color, 62);
+  }
+
+  /**
+   * Efek visual unik Tech Roll per karakter:
+   *   kaze  : Quick Roll dengan jejak cyan tajam
+   *   volt  : Shoulder Roll dengan percikan listrik kuning
+   *   sora  : Acrobat Roll dengan jejak & cahaya magenta
+   *   titan : Mechanical Roll dengan debu & bara merah berat
+   */
+  techRollFx(x, y, dir, charId, start = false) {
+    if (charId === 'kaze') {
+      const n = start ? 8 : 4;
+      for (let i = 0; i < n; i++) {
+        this.particle({
+          x: x - dir * (2 + Math.random() * 10), y: y - 4 - Math.random() * 14,
+          vx: -dir * (0.8 + Math.random() * 1.6), vy: -Math.random() * 0.6,
+          drag: 0.94, life: 10 + Math.random() * 8, size: i % 3 === 0 ? 2 : 1,
+          color: i % 3 === 0 ? '#b6fbff' : '#00f0ff', glow: true,
+        });
+      }
+      if (start) this.slashes.push({ kind: 'line', x, y: y - 10, ang: dir > 0 ? Math.PI : 0, len: 18, life: 8, maxLife: 8, color: '#00f0ff', w: 2 });
+    } else if (charId === 'volt') {
+      const n = start ? 8 : 4;
+      for (let i = 0; i < n; i++) {
+        this.particle({
+          x: x + (Math.random() - 0.5) * 12, y: y - 4 - Math.random() * 14,
+          vx: -dir * (0.6 + Math.random() * 1.4), vy: -(0.4 + Math.random() * 1.2),
+          g: 0.05, drag: 0.94, life: 9 + Math.random() * 7, size: i % 2 ? 2 : 1,
+          color: i % 3 === 0 ? '#ffffff' : (i % 2 ? '#ffe14a' : '#ffae00'), glow: true,
+        });
+      }
+      if (start) {
+        for (let i = 0; i < 4; i++) {
+          this.slashes.push({ kind: 'line', x, y: y - 10, ang: Math.random() * Math.PI * 2, len: 10 + Math.random() * 8, life: 7, maxLife: 7, color: '#ffe14a', w: 2 });
+        }
+      }
+    } else if (charId === 'sora') {
+      const n = start ? 9 : 4;
+      for (let i = 0; i < n; i++) {
+        this.particle({
+          x: x - dir * (Math.random() * 10), y: y - 6 - Math.random() * 16,
+          vx: -dir * (0.6 + Math.random() * 1.3), vy: -(0.3 + Math.random() * 0.9),
+          drag: 0.95, life: 12 + Math.random() * 8, size: i % 2 ? 2 : 1,
+          color: i % 3 === 0 ? '#ffffff' : (i % 2 ? '#ff2bd6' : '#c77dff'), glow: true,
+        });
+      }
+      if (start) this.ring(x, y - 12, '#ff2bd6', 4, 22, 10);
+    } else {
+      // TITAN-X: Mechanical Roll dengan debu & percikan merah berat
+      const n = start ? 10 : 5;
+      for (let i = 0; i < n; i++) {
+        this.particle({
+          x: x + (Math.random() - 0.5) * 14, y: y - 2 - Math.random() * 8,
+          vx: -dir * (0.5 + Math.random() * 1.4), vy: -(0.4 + Math.random() * 1.2),
+          g: 0.06, drag: 0.93, life: 14 + Math.random() * 10, size: i % 2 ? 3 : 2,
+          color: i % 3 === 0 ? '#ff3b30' : (i % 2 ? '#8a2020' : '#6d6d88'), glow: i % 3 === 0,
+        });
+      }
+      if (start) this.ring(x, y - 6, '#ff3b30', 3, 20, 10);
+    }
+  }
+
+  /**
+   * Efek visual khusus Launcher per karakter (mengikuti arah hadap & warna unik):
+   *   kaze  : tebasan cyan vertikal ke atas
+   *   volt  : percikan listrik kuning menyembur ke atas
+   *   sora  : putaran & pusaran cahaya magenta ke atas
+   *   titan : hentakan piston merah masif ke atas
+   */
+  launcherBurst(x, y, facing, vfxType, color, hit = false) {
+    const count = hit ? 22 : 11;
+    if (vfxType === 'kaze') {
+      // Tebasan cyan ke atas + partikel kilau vertikal
+      this.slash(x, y, facing, { r: 44, from: 60, to: -100, w: hit ? 8 : 6, color: '#b6fbff', life: 13 });
+      for (let i = 0; i < count; i++) {
+        this.particle({
+          x: x + facing * (Math.random() * 18), y: y + (Math.random() - 0.5) * 16,
+          vx: facing * (0.4 + Math.random() * 1.4), vy: -(2.0 + Math.random() * 3.8),
+          g: 0.05, drag: 0.96, life: 14 + Math.random() * 12, size: i % 3 === 0 ? 2 : 1,
+          color: i % 3 === 0 ? '#ffffff' : '#00f0ff', glow: true,
+        });
+      }
+    } else if (vfxType === 'volt') {
+      // Percikan listrik kuning menyambar ke atas
+      const bolts = hit ? 9 : 5;
+      for (let i = 0; i < bolts; i++) {
+        const ang = -Math.PI / 2 + (Math.random() - 0.5) * 1.0 + facing * 0.2;
+        this.slashes.push({
+          kind: 'line', x: x + (Math.random() - 0.5) * 14, y: y + (Math.random() - 0.5) * 14,
+          ang, len: 16 + Math.random() * 18, life: 9, maxLife: 9,
+          color: i % 2 ? '#ffffff' : '#ffe14a', w: 2,
+        });
+      }
+      for (let i = 0; i < count; i++) {
+        this.particle({
+          x: x + (Math.random() - 0.5) * 18, y: y + (Math.random() - 0.5) * 14,
+          vx: (Math.random() - 0.5) * 2.4 + facing * 0.6, vy: -(2.2 + Math.random() * 4.2),
+          g: 0.06, drag: 0.95, life: 12 + Math.random() * 12, size: i % 2 ? 2 : 1,
+          color: i % 3 === 0 ? '#ffffff' : (i % 2 ? '#ffe14a' : '#ffae00'), glow: true,
+        });
+      }
+      if (hit) this.ring(x, y - 8, '#ffe14a', 4, 34, 13);
+    } else if (vfxType === 'sora') {
+      // Putaran magenta ke atas (lengkung ganda berputar)
+      this.slash(x, y - 4, facing, { r: 34, from: 110, to: -130, w: 6, color: '#ff2bd6', life: 13 });
+      this.slash(x, y - 12, facing, { r: 24, from: 80, to: -150, w: 4, color: '#c77dff', life: 11 });
+      for (let i = 0; i < count; i++) {
+        const a = (i / count) * Math.PI * 2;
+        this.particle({
+          x: x + Math.cos(a) * 10, y: y + Math.sin(a) * 10,
+          vx: Math.cos(a) * 1.4 + facing * 0.8, vy: -(1.8 + Math.random() * 3.4),
+          g: 0.04, drag: 0.96, life: 14 + Math.random() * 12, size: i % 3 === 0 ? 2 : 1,
+          color: i % 3 === 0 ? '#ffffff' : (i % 2 ? '#ff2bd6' : '#c77dff'), glow: true,
+        });
+      }
+      if (hit) this.ring(x, y - 6, '#ff2bd6', 4, 36, 13);
+    } else {
+      // TITAN-X: hentakan piston merah masif ke atas + shockwave
+      this.ring(x, y, '#ff3b30', 5, hit ? 48 : 30, hit ? 16 : 11);
+      if (hit) this.ring(x, y - 10, '#ffffff', 3, 28, 10);
+      for (let i = 0; i < count + 6; i++) {
+        this.particle({
+          x: x + (Math.random() - 0.5) * 20, y: y + (Math.random() - 0.5) * 12,
+          vx: (Math.random() - 0.5) * 2.6 + facing * 0.9, vy: -(2.4 + Math.random() * 4.4),
+          g: 0.09, drag: 0.95, life: 16 + Math.random() * 14, size: i % 2 ? 3 : 2,
+          color: i % 4 === 0 ? '#ffffff' : (i % 3 === 0 ? '#39ff88' : '#ff3b30'), glow: true,
+        });
+      }
+    }
+  }
+
   /** Teks popup mengambang di atas karakter (mis. GUARD BREAK!, THROW BREAK!). */
   popup(x, y, text, color = '#ffe14a', life = 48) {
     this.texts.push({ x, y, vy: -0.35, text, color, life, maxLife: life });

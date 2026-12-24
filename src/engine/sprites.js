@@ -303,6 +303,52 @@ export function computePose(art, a) {
       p = a.onGround ? copyPose(art.ko) : mix(art.hit, art.ko, 0.7);
       break;
     }
+    case STATE.TECH_ROLL: {
+      // Animasi berguling 24 frame (4 startup / 14 roll / 6 recovery) dengan gaya unik per karakter
+      const f = a.techRollFrame || 0;
+      const sign = (a.techRollDir || 1) * (a.facing || 1); // +1 gulung ke depan, -1 gulung ke belakang
+      const su = 4, ac = 14, re = 6;
+      const tuckBase = {
+        kaze:  { hip: [0, -11], chest: [5, -18], head: [8, -21], hf: [4, -14], hb: [-4, -15], ff: [7, -4], fb: [-7, -5], wa: 2.3 }, // Quick Roll rendah
+        volt:  { hip: [0, -12], chest: [7, -18], head: [9, -20], hf: [5, -16], hb: [2, -14], ff: [6, -4], fb: [-6, -5] },           // Shoulder Roll
+        sora:  { hip: [0, -15], chest: [4, -22], head: [7, -25], hf: [8, -20], hb: [-6, -21], ff: [8, -7], fb: [-8, -8] },          // Acrobat Roll lincah
+        titan: { hip: [0, -13], chest: [4, -19], head: [6, -22], hf: [7, -15], hb: [-5, -15], ff: [7, -5], fb: [-7, -5] },          // Mechanical Roll rapat
+      }[art.id] || { hip: [0, -12], chest: [5, -19], head: [8, -22], hf: [5, -15], hb: [-4, -15], ff: [7, -4], fb: [-7, -5] };
+      const tuck = over(art.crouch, tuckBase);
+      if (f < su) {
+        // Startup (0..3): meringkuk dari posisi jatuh/rendah ke pose gulung
+        p = mix(art.ko, tuck, ease(clamp((f + 1) / su, 0, 1)));
+      } else if (f < su + ac) {
+        // Roll (4..17): putaran 360 derajat penuh (bukan teleportasi)
+        const prog = (f - su) / Math.max(1, ac - 1);
+        p = copyPose(tuck);
+        // Sora sedikit memantul akrobatik di tengah gulungan
+        if (art.id === 'sora') {
+          const hop = Math.sin(prog * Math.PI) * 5;
+          for (const k of PT) p[k][1] -= hop;
+        }
+        p.rot = sign * prog * Math.PI * 2;
+      } else {
+        // Recovery (18..23): bangkit mulus dari jongkok ke pose siap
+        const prog = (f - su - ac) / Math.max(1, re - 1);
+        p = mix(art.crouch, art.idle, ease(clamp(prog, 0, 1)));
+      }
+      break;
+    }
+    case STATE.AIR_JUGGLE: {
+      // Korban melayang akibat Launcher: tubuh melengkung dinamis mengikuti kecepatan jatuh (vy)
+      const fall = clamp((a.vy + 7) / 14, 0, 1);
+      p = copyPose(art.hit);
+      p.hip = [-2, -22];
+      p.chest = [-7 - fall * 3, -32 + fall * 3];
+      p.head = [-12 - fall * 4, -38 + fall * 5];
+      p.hf = [4, -44 + fall * 8];
+      p.hb = [-10, -40 + fall * 6];
+      p.ff = [10, -10 - (1 - fall) * 5];
+      p.fb = [-2, -6 - (1 - fall) * 4];
+      p.rot = -0.35 - fall * 0.45;
+      break;
+    }
     case STATE.GUARD_BREAK: {
       // terhuyung: badan terdorong jauh, kedua tangan terlempar ke atas
       p = copyPose(art.hit);
@@ -492,6 +538,11 @@ const KAZE = makeArt({
         strike: { hf: [18, -42], hb: [11, -34], wa: -0.85, chest: [6, -35], head: [8, -43] },
       },
     },
+    // KAZE — RISING CRESCENT (S+U): merendah lalu tebasan pedang vertikal penuh ke atas
+    launcher: {
+      wind: { hip: [-2, -14], chest: [0, -25], head: [2, -33], hf: [4, -14], hb: [-4, -22], ff: [10, 0], fb: [-10, 0], wa: 1.65 },
+      strike: { hip: [3, -23], chest: [7, -38], head: [8, -46], hf: [16, -50], hb: [-8, -28], ff: [14, 0], fb: [-9, 0], wa: -1.45 },
+    },
     unblock: { // PHANTOM PIERCE: kedua tangan siaga lalu tusukan lurus super cepat
       wind: { hip: [-3, -18], chest: [-4, -30], head: [-3, -38], hf: [-6, -28], hb: [8, -32], ff: [10, 0], fb: [-11, 0], wa: 0.05 },
       strike: { hip: [6, -18], chest: [15, -28], head: [18, -35], hf: [24, -29], hb: [-8, -28], ff: [18, 0], fb: [-10, 0], wa: 0.0 },
@@ -561,6 +612,11 @@ const VOLT = makeArt({
   id: 'volt', s: 1.22, bob: 1.4, bobSpeed: 0.17,
   idle: { hf: [13, -37], hb: [9, -34], chest: [2, -34], head: [4, -42], ff: [9, 0], fb: [-7, 0] },
   attacks: {
+    // VOLT — THUNDER UPPERCUT (S+U): merendah dalam lalu uppercut listrik melesat tinggi ke atas
+    launcher: {
+      wind: { hip: [-3, -13], chest: [-1, -24], head: [1, -31], hf: [-4, -14], hb: [10, -28], ff: [11, 0], fb: [-10, 0] },
+      strike: { hip: [4, -24], chest: [8, -39], head: [9, -48], hf: [18, -60], hb: [-8, -26], ff: [14, -2], fb: [-9, 0] },
+    },
     unblock: { // THUNDER KNUCKLE: kuda-kuda rendah mengumpulkan petir lalu tinju lurus eksplosif
       wind: { hip: [-4, -17], chest: [-7, -29], head: [-6, -37], hf: [-11, -28], hb: [8, -33], ff: [11, 0], fb: [-11, 0] },
       strike: { hip: [6, -19], chest: [14, -30], head: [17, -38], hf: [29, -32], hb: [-4, -28], ff: [17, 0], fb: [-10, 0] },
@@ -635,6 +691,18 @@ const SORA = makeArt({
   arm: [7.5, 7.5], leg: [14, 14],
   idle: { hf: [11, -34], hb: [6, -32], ff: [9, 0], fb: [-8, 0] },
   attacks: {
+    // SORA — SKY REAPER (S+U): merendah lalu tendangan berputar vertikal ke atas dengan dorongan maju
+    launcher: {
+      wind: { hip: [-2, -13], chest: [2, -24], head: [4, -31], hf: [10, -22], hb: [-6, -20], ff: [8, 0], fb: [-10, 0] },
+      strike: { hip: [5, -25], chest: [-4, -37], head: [-7, -44], ff: [25, -52], fb: [-6, -2], hf: [-8, -32], hb: [12, -36] },
+      dyn(p, a, f, su, ac) {
+        // Sedikit putaran akrobatik pada puncak tendangan Sky Reaper
+        if (f >= su && f < su + ac) {
+          const k = (f - su) / Math.max(1, ac - 1);
+          p.rot = -0.25 + Math.sin(k * Math.PI) * 0.4;
+        }
+      },
+    },
     unblock: { // CRESCENT SWEEP: merendah lalu tendangan sapuan lantai jarak jauh
       wind: { hip: [-3, -12], chest: [-5, -22], head: [-4, -29], hf: [6, -20], hb: [-6, -18], ff: [4, -6], fb: [-10, 0] },
       strike: { hip: [2, -10], chest: [-7, -20], head: [-9, -27], hf: [3, -14], hb: [-10, -10], ff: [35, -3], fb: [-10, 0] },
@@ -704,6 +772,11 @@ const TITAN = makeArt({
   arm: [10, 10], leg: [12, 12],
   idle: { hip: [0, -20], chest: [1, -33], head: [2, -41], hf: [10, -28], hb: [4, -27], ff: [9, 0], fb: [-8, 0] },
   attacks: {
+    // TITAN-X — HYDRAULIC UPLIFT (S+U): membungkuk mengumpulkan tekanan lalu piston hidrolik menghantam ke atas
+    launcher: {
+      wind: { hip: [-3, -15], chest: [1, -26], head: [3, -34], hf: [-2, -14], hb: [8, -26], ff: [10, 0], fb: [-11, 0] },
+      strike: { hip: [5, -22], chest: [10, -36], head: [11, -44], hf: [30, -58], hb: [-8, -28], ff: [16, 0], fb: [-10, 0], stretch: true },
+    },
     unblock: { // OVERLOAD CRUSHER: angkat lengan robot tinggi lalu hantam ke depan
       wind: { hip: [-3, -20], chest: [-6, -33], head: [-6, -41], hf: [-4, -56], hb: [4, -44], ff: [8, 0], fb: [-12, 0] },
       strike: { hip: [6, -18], chest: [13, -29], head: [15, -37], hf: [44, -28], hb: [18, -30], ff: [17, 0], fb: [-10, 0], stretch: true },
@@ -834,9 +907,29 @@ export function drawFighterSprite(ctx, data, a, opts = {}) {
     const al = pose.activeLimb;
     const pt = al === 'hb' ? J.hB : al === 'fb' ? J.fB : (a.move.limb === 'foot' ? J.fF : J.hF);
     const ub = a.moveKey === 'unblock';
+    const fin = !!a.sigFinisher;
     const col = ub ? (a.move.color || data.colors.accent) : data.colors.accent;
-    rig.glow(pt, ub ? 10 : 5, col, ub ? 0.75 : 0.45);
-    rig.dot(pt, ub ? 3 : 2, '#ffffff');
+    rig.glow(pt, (ub || fin) ? 10 : 5, col, (ub || fin) ? 0.78 : 0.45);
+    rig.dot(pt, (ub || fin) ? 3 : 2, '#ffffff');
+  }
+  // Kilau Finisher unik pada Signature Combo (aura penuh pada senjata/tangan/kaki karakter)
+  if (a.sigFinisher && !opts.tint) {
+    const col = data.colors.accent;
+    if (data.id === 'kaze') {
+      const dir = [Math.cos(pose.wa), Math.sin(pose.wa)];
+      const tip = [J.hF[0] + dir[0] * 30, J.hF[1] + dir[1] * 30];
+      rig.glowLine(J.hF, tip, 9, '#00f0ff', 0.65);
+      rig.glow(tip, 8, '#ffffff', 0.7);
+    } else if (data.id === 'volt') {
+      rig.glow(J.hF, 9, '#ffe14a', 0.6);
+      rig.glow(J.hB, 8, '#ffae00', 0.5);
+    } else if (data.id === 'sora') {
+      rig.glow(J.fF, 9, '#ff2bd6', 0.65);
+      rig.glow(J.fB, 7, '#c77dff', 0.5);
+    } else if (data.id === 'titan') {
+      rig.glow(J.hF, 11, '#ff3b30', 0.65);
+      rig.glow(J.chest, 9, '#39ff88', 0.4);
+    }
   }
   ctx.restore();
   return { pose, J };
