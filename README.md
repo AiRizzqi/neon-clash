@@ -2,6 +2,9 @@
 
 Game fighting 2D pixel art berbasis web (`480x270`, 16:9) menggunakan HTML5 Canvas, CSS3, dan JavaScript ES Modules tanpa library eksternal.
 
+## Using
+https://airizzqi.github.io/neon-clash/
+
 ## Fitur
 - **4 Karakter Pixel Art Prosedural:** KAZE (Cyber-Ronin), VOLT (Street Brawler), SORA (Shadow Striker), TITAN-X (Heavy Mecha)
 - **4 Arena Gelap Beranimasi:** Dojo Gerhana, Gang Kota Neon, Kuil Magma, Atap Badai
