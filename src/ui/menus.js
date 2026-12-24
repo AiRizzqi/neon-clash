@@ -18,6 +18,8 @@ import { FINISHERS } from '../engine/finishers.js';
 import { ALL_ACTIONS, formatKeyCode } from '../engine/input.js';
 import { storage } from '../engine/storage.js';
 import { achievements } from '../engine/achievements.js';
+import { dailyChallenges } from '../scenes/daily.js';
+import { COMBO_TRIALS } from '../scenes/trials.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 
@@ -32,7 +34,7 @@ const ACTION_LABELS = {
   left: 'Gerak Kiri', right: 'Gerak Kanan', down: 'Jongkok', jump: 'Lompat',
   dash: 'Dash / Tech Roll', punch: 'Tinju / Throw Break', kick: 'Tendang',
   style: 'Khas / Launcher', unblock: 'Unblockable', grab: 'Grab / Banting',
-  special: 'Jurus Spesial', mode: 'Character Mode',
+  special: 'Jurus Spesial', mode: 'Character Mode', burst: 'Burst Escape',
 };
 
 const STAT_ROWS = [
@@ -48,6 +50,9 @@ const STAT_ROWS = [
   ['unblockables',   'Unblockable Hit'],
   ['defBreaks',      'Defense Break'],
   ['techRolls',      'Tech Roll'],
+  ['clashes',        'Clash Triggered'],
+  ['bursts',         'Burst Escape'],
+  ['pushBlocks',     'Push Block'],
   ['specials',       'Special Used'],
   ['modes',          'Character Mode'],
 ];
@@ -76,7 +81,12 @@ export class Menus {
     this.focusPalette = storage.getPalette(this.focusChar);
     this.cards = {};
     this.arenaCards = {};
+    this.arenaMoodFilter = 'ALL';
+    this.psIndex = 0;            // indeks item aktif pada menu vertikal ala PlayStation
+    this.psWheelItems = [];
     this.lastResult = null;
+    this.lastReplayData = null;
+    this.tournOpts = { size: 4, humans: 1, difficulty: 'normal', picks: ['kaze', 'volt', 'sora', 'titan'] };
     this.resultChar = 'kaze';
     this.resultPalette = 0;
 
@@ -92,8 +102,123 @@ export class Menus {
     this.buildArenaGrid();
     this.buildDifficulty();
     this.buildOptionsModal();
+    this.initPsMenu();
     this.bind();
     this.applyPrefs();
+  }
+
+  /* ------------------------------------------------------------------
+   * Menu Vertikal Transparan ala PlayStation (geser atas/bawah + scroll/swipe)
+   * ------------------------------------------------------------------ */
+  initPsMenu() {
+    this.psWheelItems = [...document.querySelectorAll('#ps-wheel .ps-item')];
+    const menu = $('#ps-menu');
+    if (!menu || !this.psWheelItems.length) return;
+
+    this.psWheelItems.forEach((btn) => {
+      const acc = btn.dataset.accent || '#00f0ff';
+      btn.style.setProperty('--ps-item-accent', acc);
+      btn.addEventListener('click', (e) => {
+        const visible = this.getVisiblePsItems();
+        const idx = visible.indexOf(btn);
+        if (idx < 0) return;
+        // Jika tombol yang diklik belum berada di tengah, geser mulus ke tengah dulu;
+        // jika sudah aktif di tengah, biarkan handler aksi utama langsung berjalan.
+        if (idx !== this.psIndex) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          this.audio.unlock();
+          this.audio.play('select');
+          this.psIndex = idx;
+          this.layoutPsWheel();
+        }
+      }, true);
+    });
+
+    $('#ps-up')?.addEventListener('click', () => { this.audio.unlock(); this.movePsWheel(-1); });
+    $('#ps-down')?.addEventListener('click', () => { this.audio.unlock(); this.movePsWheel(1); });
+
+    // Scroll mouse wheel di seluruh layar judul menggeser menu vertikal
+    let wheelLock = 0;
+    $('#screen-title')?.addEventListener('wheel', (e) => {
+      if (this.screen !== 'title' || this.hasOpenTitleModal()) return;
+      if (Math.abs(e.deltaY) < 6) return;
+      e.preventDefault();
+      const now = performance.now();
+      if (now - wheelLock < 95) return;
+      wheelLock = now;
+      this.audio.unlock();
+      this.movePsWheel(e.deltaY > 0 ? 1 : -1);
+    }, { passive: false });
+
+    // Gestur geser (swipe / drag) atas-bawah untuk layar sentuh & pointer
+    let dragY = null;
+    menu.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('.ps-arrow')) return;
+      dragY = e.clientY;
+    });
+    menu.addEventListener('pointermove', (e) => {
+      if (dragY === null) return;
+      const dy = e.clientY - dragY;
+      if (Math.abs(dy) >= 28) {
+        this.audio.unlock();
+        this.movePsWheel(dy < 0 ? 1 : -1);
+        dragY = e.clientY;
+      }
+    });
+    const endDrag = () => { dragY = null; };
+    menu.addEventListener('pointerup', endDrag);
+    menu.addEventListener('pointercancel', endDrag);
+
+    this.layoutPsWheel();
+  }
+
+  getVisiblePsItems() {
+    return this.psWheelItems.filter((el) => !el.hidden);
+  }
+
+  movePsWheel(delta) {
+    const visible = this.getVisiblePsItems();
+    if (!visible.length) return;
+    this.psIndex = ((this.psIndex + delta) % visible.length + visible.length) % visible.length;
+    this.audio.play('select');
+    this.layoutPsWheel();
+  }
+
+  activatePsCurrent() {
+    const visible = this.getVisiblePsItems();
+    const cur = visible[this.psIndex];
+    if (cur) cur.click();
+  }
+
+  layoutPsWheel() {
+    const visible = this.getVisiblePsItems();
+    if (!visible.length) return;
+    const n = visible.length;
+    if (this.psIndex >= n) this.psIndex = 0;
+    const active = visible[this.psIndex];
+    const menu = $('#ps-menu');
+    if (menu) menu.style.setProperty('--ps-accent', active.dataset.accent || '#00f0ff');
+    const desc = $('#ps-desc');
+    if (desc) desc.textContent = active.dataset.desc || '';
+
+    visible.forEach((btn, i) => {
+      // Jarak melingkar terdekat terhadap item aktif (-floor(n/2) .. +floor(n/2))
+      let rel = i - this.psIndex;
+      if (rel > n / 2) rel -= n;
+      if (rel < -n / 2) rel += n;
+      const abs = Math.abs(rel);
+      const isAct = rel === 0;
+      const dy = rel * 40;
+      const sc = isAct ? 1.06 : (abs === 1 ? 0.86 : (abs === 2 ? 0.72 : 0.6));
+      const op = isAct ? 1 : (abs === 1 ? 0.58 : (abs === 2 ? 0.24 : 0));
+      btn.classList.toggle('active', isAct);
+      btn.style.transform = `translate(-50%, calc(-50% + ${dy}px)) scale(${sc})`;
+      btn.style.opacity = String(op);
+      btn.style.pointerEvents = abs <= 2 ? 'auto' : 'none';
+      btn.style.zIndex = String(10 - Math.min(9, abs));
+      btn.tabIndex = isAct ? 0 : -1;
+    });
   }
 
   /* ------------------------------------------------------------------
@@ -114,12 +239,18 @@ export class Menus {
     if (resumeBtn) {
       resumeBtn.hidden = !saved;
       if (saved) {
-        resumeBtn.textContent = `LANJUT ARCADE (${CHARACTERS[saved.charId].name} STG ${(saved.stageIndex || 0) + 1}/4)`;
+        resumeBtn.textContent = `LANJUT ARCADE (${CHARACTERS[saved.charId].name} ${saved.stageIndex + 1}/4)`;
       }
     }
+    this.layoutPsWheel();
   }
 
-  /** Mulai alur pilih karakter untuk mode 'versus' | 'pvp' | 'arcade' | 'survival' | 'training'. */
+  hasOpenTitleModal() {
+    return !$('#controls-modal')?.hidden || !$('#ach-modal')?.hidden ||
+      !$('#daily-modal')?.hidden || !$('#replay-modal')?.hidden;
+  }
+
+  /** Mulai alur pilih karakter untuk mode 'versus' | 'pvp' | 'arcade' | 'survival' | 'training' | 'boss' | 'trials'. */
   startSelect(mode = 'versus') {
     this.sel.mode = mode;
     this.phase = 'p1';
@@ -133,19 +264,27 @@ export class Menus {
   setPhaseUI() {
     const p1 = this.phase === 'p1';
     const mode = this.sel.mode;
-    const singlePick = mode === 'arcade' || mode === 'survival';
+    const singlePick = mode === 'arcade' || mode === 'survival' || mode === 'boss' || mode === 'trials';
     const titleMap = {
       versus:   p1 ? 'PILIH KARAKTERMU (P1)' : 'PILIH LAWAN (AI)',
       pvp:      p1 ? '2P LOCAL: PILIH KARAKTER P1' : '2P LOCAL: PILIH KARAKTER P2',
       arcade:   'ARCADE MODE: PILIH PETARUNGMU',
       survival: 'SURVIVAL MODE: PILIH PETARUNGMU',
+      boss:     'BOSS BATTLE: PILIH PENANTANG OMEGA CORE',
+      trials:   'COMBO TRIALS: PILIH KARAKTER (10 TRIAL)',
       training: p1 ? 'TRAINING: PILIH KARAKTERMU' : 'TRAINING: PILIH DUMMY',
     };
     $('#select-title').textContent = titleMap[mode] || 'PILIH KARAKTER';
     $('#select-step').textContent = singlePick ? '1/1' : (p1 ? '1/3' : '2/3');
     $('#btn-random').hidden = p1 || singlePick;
+    const singleBtn = {
+      arcade: 'MULAI ARCADE',
+      survival: 'MULAI SURVIVAL',
+      boss: 'TANTANG BOSS!',
+      trials: 'MULAI TRIALS',
+    };
     $('#btn-confirm').textContent = singlePick
-      ? (mode === 'arcade' ? 'MULAI ARCADE' : 'MULAI SURVIVAL')
+      ? (singleBtn[mode] || 'MULAI')
       : (p1 ? 'PILIH KARAKTER P1' : (mode === 'pvp' ? 'PILIH KARAKTER P2' : (mode === 'training' ? 'PILIH DUMMY' : 'LAWAN INI')));
     for (const id in this.cards) this.cards[id].classList.toggle('is-p1', this.sel.p1 === id && !p1);
   }
@@ -230,6 +369,7 @@ export class Menus {
       <div class="info-block"><span class="tag st">MODE (T)</span>${getModeConfig(c.id).name} &middot; Def: ${getModeConfig(c.id).reversalName}</div>
       <div class="info-block"><span class="tag ub">FINISHER</span>${FINISHERS[c.id].name}</div>
       <div class="info-block"><span class="tag good">COMBO</span>${(c.signatureCombos || []).map((x) => `${x.name} (${x.notation})`).join(' &middot; ')}</div>
+      ${this.sel.mode === 'trials' ? `<div class="info-block"><span class="tag sp">TRIALS</span>Selesai: ${(COMBO_TRIALS[c.id] || []).filter((t) => storage.isTrialComplete(t.id)).length} / ${(COMBO_TRIALS[c.id] || []).length}</div>` : ''}
       <div class="info-block">Unggul vs: ${c.info.strongVs.map((i) => chip(i, '#39ff88')).join('')}
         Rentan vs: ${c.info.weakVs.map((i) => chip(i, '#ff5a66')).join('')}</div>`;
     el.querySelectorAll('.pal-swatch').forEach((btn) => {
@@ -256,6 +396,20 @@ export class Menus {
       this.deps.onStartSurvival?.(this.sel.p1, this.sel.p1Palette);
       return;
     }
+    if (this.sel.mode === 'boss') {
+      this.sel.p1 = this.focusChar;
+      this.sel.p1Palette = this.focusPalette;
+      storage.setPalette(this.sel.p1, this.sel.p1Palette);
+      this.deps.onStartBoss?.(this.sel.p1, this.sel.p1Palette);
+      return;
+    }
+    if (this.sel.mode === 'trials') {
+      this.sel.p1 = this.focusChar;
+      this.sel.p1Palette = this.focusPalette;
+      storage.setPalette(this.sel.p1, this.sel.p1Palette);
+      this.deps.onStartTrials?.(this.sel.p1, this.sel.p1Palette);
+      return;
+    }
 
     if (this.phase === 'p1') {
       this.sel.p1 = this.focusChar;
@@ -278,6 +432,8 @@ export class Menus {
     const hideDiff = this.sel.mode === 'pvp' || this.sel.mode === 'training';
     $('#diff-panel').hidden = hideDiff;
     $('#arena-title').textContent = hideDiff ? 'PILIH ARENA PERTARUNGAN' : 'PILIH ARENA & KESULITAN AI';
+    this.arenaTick = 0;
+    this.setArenaFilter('ALL');
     this.show('arena');
     this.focusArena(this.sel.arena, true);
   }
@@ -297,11 +453,34 @@ export class Menus {
       const b = document.createElement('button');
       b.className = 'arena-card';
       b.dataset.nav = '';
+      b.dataset.mood = a.mood || 'MALAM';
       b.style.setProperty('--accent', a.light);
-      b.innerHTML = `<canvas width="480" height="270"></canvas><span class="nm">${a.name}</span><span class="ds">${a.desc}</span>`;
+      b.innerHTML = `<span class="mood-tag mood-${a.mood || 'MALAM'}">${a.mood || 'MALAM'}</span><canvas width="480" height="270"></canvas><span class="nm">${a.name}</span><span class="ds">${a.desc}</span>`;
       b.addEventListener('click', () => { this.audio.play('select'); this.focusArena(a.id); });
       grid.appendChild(b);
       this.arenaCards[a.id] = b;
+    }
+    document.querySelectorAll('#arena-filters .af-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.audio.play('select');
+        this.setArenaFilter(btn.dataset.mood || 'ALL');
+      });
+    });
+  }
+
+  setArenaFilter(mood) {
+    this.arenaMoodFilter = mood;
+    this.arenaTick = 0;
+    document.querySelectorAll('#arena-filters .af-btn').forEach((b) => b.classList.toggle('on', b.dataset.mood === mood));
+    let firstVisible = null;
+    for (const a of ARENA_LIST) {
+      const card = this.arenaCards[a.id];
+      const show = mood === 'ALL' || a.mood === mood;
+      card.hidden = !show;
+      if (show && !firstVisible) firstVisible = a.id;
+    }
+    if (firstVisible && this.arenaCards[this.sel.arena]?.hidden) {
+      this.focusArena(firstVisible);
     }
   }
 
@@ -465,7 +644,173 @@ export class Menus {
     $('#btn-ach-close').focus();
   }
 
-  /** Menampilkan toast popup non-intrusif ketika Achievement terbuka. */
+  openDailyModal() {
+    const today = dailyChallenges.getTodayChallenges();
+    $('#daily-date').textContent = `TANGGAL LOKAL: ${today.date}  —  Selesaikan dalam laga nyata (1P VS AI, Arcade, Survival, Boss, atau Tournament).`;
+    $('#daily-list').innerHTML = today.items.map((ch) => `
+      <div class="daily-card${ch.completed ? ' done' : ''}">
+        <div>
+          <div class="d-title">${ch.completed ? '★ ' : ''}${ch.title} ${ch.completed ? '[SELESAI]' : ''}</div>
+          <div class="d-desc">${ch.desc}</div>
+        </div>
+        <button type="button" class="btn btn-primary daily-play" data-char="${ch.recommendChar || ''}">${ch.completed ? 'ULANG' : 'MAIN'}</button>
+      </div>`).join('');
+    $('#daily-list').querySelectorAll('.daily-play').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.audio.play('confirm');
+        $('#daily-modal').hidden = true;
+        if (btn.dataset.char) this.focusChar = btn.dataset.char;
+        this.startSelect('versus');
+      });
+    });
+    $('#daily-modal').hidden = false;
+    $('#btn-daily-close').focus();
+  }
+
+  openReplayModal(msg = '') {
+    const list = storage.getReplays();
+    const wrap = $('#replay-list');
+    const msgEl = $('#replay-msg');
+    if (msgEl) msgEl.textContent = msg;
+    if (!list.length) {
+      wrap.innerHTML = '<p class="opt-note">Belum ada replay tersimpan. Selesaikan pertandingan lalu tekan <b>SIMPAN REPLAY</b> di layar hasil, atau klik <b>IMPOR JSON</b>.</p>';
+    } else {
+      wrap.innerHTML = list.map((r) => {
+        const p1 = CHARACTERS[r.cfg?.p1]?.name || r.cfg?.p1;
+        const p2 = r.cfg?.isBoss ? 'OMEGA CORE' : (CHARACTERS[r.cfg?.p2]?.name || r.cfg?.p2);
+        const dt = new Date(r.createdAt || Date.now()).toLocaleString();
+        return `<div class="replay-row">
+          <div>
+            <div class="r-meta">${p1} VS ${p2} &nbsp;(${r.wins?.[0] ?? 0} - ${r.wins?.[1] ?? 0})</div>
+            <div class="r-sub">${(r.cfg?.mode || 'versus').toUpperCase()} &middot; ${r.totalFrames || 0}F &middot; ${(r.events || []).length} input events &middot; ${dt}</div>
+          </div>
+          <div class="r-btns">
+            <button type="button" class="btn btn-primary rep-play" data-id="${r.id}">PUTAR</button>
+            <button type="button" class="btn btn-ghost rep-exp" data-id="${r.id}">EKSPOR</button>
+            <button type="button" class="btn btn-ghost rep-del" data-id="${r.id}">HAPUS</button>
+          </div>
+        </div>`;
+      }).join('');
+      wrap.querySelectorAll('.rep-play').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const item = storage.getReplays().find((x) => x.id === btn.dataset.id);
+          if (!item) return;
+          this.audio.play('confirm');
+          $('#replay-modal').hidden = true;
+          this.deps.onPlayReplay?.(item);
+        });
+      });
+      wrap.querySelectorAll('.rep-exp').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const item = storage.getReplays().find((x) => x.id === btn.dataset.id);
+          if (!item) return;
+          this.audio.play('select');
+          const blob = new Blob([JSON.stringify(item, null, 2)], { type: 'application/json' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `neonclash_${item.cfg?.p1 || 'p1'}_vs_${item.cfg?.p2 || 'p2'}_${item.id}.json`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+          if (msgEl) msgEl.textContent = 'Replay berhasil diekspor ke file JSON.';
+        });
+      });
+      wrap.querySelectorAll('.rep-del').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this.audio.play('back');
+          storage.deleteReplay(btn.dataset.id);
+          this.openReplayModal('Replay dihapus.');
+        });
+      });
+    }
+    $('#replay-modal').hidden = false;
+    $('#btn-replay-close').focus();
+  }
+
+  /* ------------------------------------------------------------------
+   * Local Tournament Setup & Live Bracket UI (FASE 10)
+   * ------------------------------------------------------------------ */
+  openTournamentSetup() {
+    $('#tourn-setup').hidden = false;
+    $('#tourn-bracket-wrap').hidden = true;
+    $('#tourn-foot').hidden = true;
+    $('#tourn-step').textContent = 'SETUP';
+    this.renderTournamentPicks();
+    this.show('tournament');
+  }
+
+  renderTournamentPicks() {
+    const wrap = $('#tourn-picks');
+    if (!wrap) return;
+    const count = Math.min(this.tournOpts.humans, this.tournOpts.size);
+    let html = '';
+    for (let i = 0; i < count; i++) {
+      const cur = this.tournOpts.picks[i] || CHARACTER_LIST[i % CHARACTER_LIST.length].id;
+      const opts = CHARACTER_LIST.map((c) => `<option value="${c.id}"${c.id === cur ? ' selected' : ''}>${c.name}</option>`).join('');
+      html += `<div class="tourn-pick"><span>PEMAIN ${i + 1}</span><select data-pidx="${i}">${opts}</select></div>`;
+    }
+    wrap.innerHTML = html;
+    wrap.querySelectorAll('select').forEach((sel) => {
+      sel.addEventListener('change', () => {
+        this.tournOpts.picks[Number(sel.dataset.pidx)] = sel.value;
+      });
+    });
+  }
+
+  showTournamentBracket(run) {
+    $('#tourn-setup').hidden = true;
+    $('#tourn-bracket-wrap').hidden = false;
+    $('#tourn-foot').hidden = false;
+    $('#tourn-step').textContent = run.champion ? 'CHAMPION' : run.roundLabel(run.curRound);
+
+    const champEl = $('#tourn-champ');
+    if (run.champion) {
+      champEl.hidden = false;
+      champEl.textContent = `TOURNAMENT CHAMPION: ${run.champion.name} (${CHARACTERS[run.champion.charId].name})!`;
+    } else {
+      champEl.hidden = true;
+    }
+
+    const br = $('#tourn-bracket');
+    br.innerHTML = run.rounds.map((r, rIdx) => {
+      const slots = r.map((m, mIdx) => {
+        const isCur = !run.champion && rIdx === run.curRound && mIdx === run.curMatch;
+        const renderSlot = (p) => {
+          if (!p) return '<div class="br-slot"><span>TBD</span></div>';
+          const isWin = m.winner && m.winner.id === p.id;
+          return `<div class="br-slot${isWin ? ' win' : ''}"><span>${p.name} (${CHARACTERS[p.charId].name})</span>${p.isHuman ? '<span class="tag-h">P</span>' : ''}</div>`;
+        };
+        return `<div class="br-match${isCur ? ' current' : ''}${m.played ? ' done' : ''}">
+          ${renderSlot(m.p1)}
+          ${renderSlot(m.p2)}
+          ${m.score ? `<div class="br-score">${m.score}</div>` : ''}
+        </div>`;
+      }).join('');
+      return `<div class="br-col"><h4>${run.roundLabel(rIdx)}</h4>${slots}</div>`;
+    }).join('');
+
+    const cur = run.currentSlot();
+    const bPlay = $('#btn-tourn-play');
+    const bSim = $('#btn-tourn-sim');
+    const bNew = $('#btn-tourn-new');
+    if (run.champion || !cur) {
+      $('#tourn-next-info').innerHTML = `<b>TURNAMEN SELESAI</b>`;
+      bPlay.hidden = true;
+      bSim.hidden = true;
+      bNew.hidden = false;
+    } else {
+      const bothAi = !cur.p1.isHuman && !cur.p2.isHuman;
+      $('#tourn-next-info').innerHTML = `<b>${cur.p1.name}</b> (${CHARACTERS[cur.p1.charId].name}) VS <b>${cur.p2.name}</b> (${CHARACTERS[cur.p2.charId].name})`;
+      bPlay.hidden = bothAi;
+      bSim.hidden = !bothAi;
+      bNew.hidden = true;
+    }
+    this.show('tournament');
+  }
+
+  /** Menampilkan toast popup non-intrusif ketika Achievement / Daily Challenge terbuka. */
   showAchievementToast(ach) {
     this.toastQueue.push(ach);
     if (!this.toastBusy) this.pumpToast();
@@ -498,9 +843,91 @@ export class Menus {
     $('#btn-arcade')?.addEventListener('click', () => { this.audio.unlock(); this.audio.play('confirm'); this.startSelect('arcade'); });
     $('#btn-arcade-resume')?.addEventListener('click', () => { this.audio.unlock(); this.audio.play('confirm'); this.deps.onResumeArcade?.(); });
     $('#btn-survival')?.addEventListener('click', () => { this.audio.unlock(); this.audio.play('confirm'); this.startSelect('survival'); });
+    $('#btn-boss')?.addEventListener('click', () => { this.audio.unlock(); this.audio.play('confirm'); this.startSelect('boss'); });
+    $('#btn-tournament')?.addEventListener('click', () => { this.audio.unlock(); this.audio.play('confirm'); this.openTournamentSetup(); });
+    $('#btn-trials')?.addEventListener('click', () => { this.audio.unlock(); this.audio.play('confirm'); this.startSelect('trials'); });
+    $('#btn-daily')?.addEventListener('click', () => { this.audio.unlock(); this.audio.play('select'); this.openDailyModal(); });
+    $('#btn-replays')?.addEventListener('click', () => { this.audio.unlock(); this.audio.play('select'); this.openReplayModal(); });
     $('#btn-training')?.addEventListener('click', () => { this.audio.unlock(); this.audio.play('confirm'); this.startSelect('training'); });
     $('#btn-achievements')?.addEventListener('click', () => { this.audio.unlock(); this.audio.play('select'); this.openAchievementsModal(); });
     $('#btn-ach-close')?.addEventListener('click', () => { this.audio.play('back'); $('#ach-modal').hidden = true; $('#btn-start').focus(); });
+    $('#btn-daily-close')?.addEventListener('click', () => { this.audio.play('back'); $('#daily-modal').hidden = true; });
+    $('#btn-replay-close')?.addEventListener('click', () => { this.audio.play('back'); $('#replay-modal').hidden = true; });
+    $('#btn-replay-import')?.addEventListener('click', () => {
+      this.audio.play('select');
+      const inp = $('#replay-file-input');
+      if (inp) { inp.value = ''; inp.click(); }
+    });
+    $('#replay-file-input')?.addEventListener('change', (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const res = storage.importReplayJson(String(reader.result || ''));
+        if (res.ok) {
+          this.audio.play('confirm');
+          this.openReplayModal('Replay JSON berhasil diimpor!');
+        } else {
+          this.audio.play('deny');
+          this.openReplayModal(res.reason || 'Gagal mengimpor replay.');
+        }
+      };
+      reader.readAsText(file);
+    });
+
+    // Kontrol Local Tournament Setup & Bracket
+    document.querySelectorAll('.tourn-size').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.audio.play('select');
+        this.tournOpts.size = Number(btn.dataset.size);
+        document.querySelectorAll('.tourn-size').forEach((b) => b.classList.toggle('on', b === btn));
+        this.renderTournamentPicks();
+      });
+    });
+    document.querySelectorAll('.tourn-humans').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.audio.play('select');
+        this.tournOpts.humans = Number(btn.dataset.humans);
+        document.querySelectorAll('.tourn-humans').forEach((b) => b.classList.toggle('on', b === btn));
+        this.renderTournamentPicks();
+      });
+    });
+    document.querySelectorAll('.tourn-diff').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.audio.play('select');
+        this.tournOpts.difficulty = btn.dataset.diff;
+        document.querySelectorAll('.tourn-diff').forEach((b) => b.classList.toggle('on', b === btn));
+      });
+    });
+    $('#tourn-back')?.addEventListener('click', () => { this.audio.play('back'); this.show('title'); });
+    $('#btn-tourn-create')?.addEventListener('click', () => {
+      this.audio.play('confirm');
+      const count = Math.min(this.tournOpts.humans, this.tournOpts.size);
+      const humans = [];
+      for (let i = 0; i < count; i++) {
+        const cid = this.tournOpts.picks[i] || CHARACTER_LIST[i % CHARACTER_LIST.length].id;
+        humans.push({ name: `PEMAIN ${i + 1}`, charId: cid, palette: storage.getPalette(cid) });
+      }
+      this.deps.onCreateTournament?.(this.tournOpts.size, humans, this.tournOpts.difficulty);
+    });
+    $('#btn-tourn-play')?.addEventListener('click', () => { this.audio.play('confirm'); this.deps.onTournamentPlay?.(); });
+    $('#btn-tourn-sim')?.addEventListener('click', () => { this.audio.play('select'); this.deps.onTournamentSim?.(); });
+    $('#btn-tourn-new')?.addEventListener('click', () => { this.audio.play('select'); this.openTournamentSetup(); });
+
+    // Simpan / Putar Replay dari Layar Hasil
+    $('#btn-save-replay')?.addEventListener('click', () => {
+      if (!this.lastReplayData) return;
+      this.audio.play('confirm');
+      storage.saveReplay(this.lastReplayData);
+      const b = $('#btn-save-replay');
+      b.textContent = 'REPLAY TERSIMPAN!';
+      b.disabled = true;
+    });
+    $('#btn-watch-replay')?.addEventListener('click', () => {
+      if (!this.lastReplayData) return;
+      this.audio.play('confirm');
+      this.deps.onPlayReplay?.(this.lastReplayData);
+    });
 
     $('#btn-controls').addEventListener('click', () => {
       this.audio.play('select');
@@ -547,6 +974,7 @@ export class Menus {
       this.audio.play('confirm');
       if (this.resultMode === 'arcade_next') this.deps.onArcadeNext?.();
       else if (this.resultMode === 'survival_next') this.deps.onSurvivalNext?.();
+      else if (this.resultMode === 'tournament_next') this.deps.onTournamentBracket?.();
     });
     $('#btn-continue')?.addEventListener('click', () => {
       this.audio.play('confirm');
@@ -558,6 +986,10 @@ export class Menus {
         this.deps.onStartArcade?.(this.sel.p1 || this.resultChar, this.resultPalette);
       } else if (this.resultMode === 'survival_over') {
         this.deps.onSurvivalRestart?.();
+      } else if (this.resultMode === 'boss_result') {
+        this.deps.onStartBoss?.(this.lastCfg?.p1 || this.resultChar, this.lastCfg?.p1Palette ?? this.resultPalette);
+      } else if (this.resultMode === 'replay_done' && this.lastReplayData) {
+        this.deps.onPlayReplay?.(this.lastReplayData);
       } else {
         this.onStartMatch({ ...this.lastCfg });
       }
@@ -572,13 +1004,21 @@ export class Menus {
     });
     $('#btn-menu').addEventListener('click', () => { this.audio.play('back'); this.show('title'); });
 
-    // Navigasi keyboard di menu
+    // Navigasi keyboard di menu (termasuk kontrol vertikal roda PS di Layar Judul)
     window.addEventListener('keydown', (e) => {
       if (this.screen === 'match' || this.input.remapping) return;
       if (this.screen === 'title' && !$('#controls-modal').hidden) { if (e.key === 'Escape') $('#btn-controls-close').click(); return; }
       if (this.screen === 'title' && !$('#ach-modal').hidden) { if (e.key === 'Escape') $('#btn-ach-close').click(); return; }
+      if (this.screen === 'title' && !$('#daily-modal').hidden) { if (e.key === 'Escape') $('#btn-daily-close').click(); return; }
+      if (this.screen === 'title' && !$('#replay-modal').hidden) { if (e.key === 'Escape') $('#btn-replay-close').click(); return; }
+      if (this.screen === 'title') {
+        if (e.key === 'ArrowDown' || e.code === 'KeyS') { e.preventDefault(); this.movePsWheel(1); return; }
+        if (e.key === 'ArrowUp' || e.code === 'KeyW') { e.preventDefault(); this.movePsWheel(-1); return; }
+        if (e.key === 'Enter' || e.code === 'Space') { e.preventDefault(); this.activatePsCurrent(); return; }
+        return;
+      }
       if (e.key === 'Escape') {
-        const back = { select: '#select-back', arena: '#arena-back' }[this.screen];
+        const back = { select: '#select-back', arena: '#arena-back', tournament: '#tourn-back' }[this.screen];
         if (back) $(back).click();
         return;
       }
@@ -641,13 +1081,22 @@ export class Menus {
 
     this.renderStatsBlock(opts.stats, !!opts.isPvp, opts.p1Name || 'P1', opts.p2Name || 'P2', opts.statsHeading || 'STATISTIK PERTANDINGAN');
 
-    // Atur tombol aksi sesuai alur mode
+    // Atur tombol aksi sesuai alur mode + tombol Simpan / Putar Replay
     const bNext = $('#btn-next-stage');
     const bCont = $('#btn-continue');
     const bRem = $('#btn-rematch');
     const bChg = $('#btn-change');
+    const bSaveRep = $('#btn-save-replay');
+    const bWatchRep = $('#btn-watch-replay');
+    this.lastReplayData = opts.replayData || null;
     bNext.hidden = true; bCont.hidden = true; bRem.hidden = true; bChg.hidden = false;
     bChg.textContent = 'GANTI KARAKTER';
+    if (bSaveRep) {
+      bSaveRep.hidden = !opts.replayData || opts.resultMode === 'replay_done';
+      bSaveRep.disabled = false;
+      bSaveRep.textContent = 'SIMPAN REPLAY';
+    }
+    if (bWatchRep) bWatchRep.hidden = !opts.replayData || opts.resultMode === 'replay_done';
 
     if (this.resultMode === 'arcade_next') {
       bNext.hidden = false; bNext.textContent = opts.nextBtnText || 'STAGE BERIKUTNYA';
@@ -664,6 +1113,15 @@ export class Menus {
     } else if (this.resultMode === 'survival_over') {
       bRem.hidden = false; bRem.textContent = 'RESTART SURVIVAL';
       bChg.hidden = false;
+    } else if (this.resultMode === 'tournament_next') {
+      bNext.hidden = false; bNext.textContent = 'LIHAT BRACKET >';
+      bChg.hidden = true;
+    } else if (this.resultMode === 'boss_result') {
+      bRem.hidden = false; bRem.textContent = 'TANTANG BOSS LAGI';
+      bChg.hidden = false;
+    } else if (this.resultMode === 'replay_done') {
+      bRem.hidden = false; bRem.textContent = 'PUTAR ULANG REPLAY';
+      bChg.hidden = true;
     } else {
       bRem.hidden = false; bRem.textContent = 'TANDING ULANG';
       bChg.hidden = false;
@@ -693,14 +1151,20 @@ export class Menus {
       }
       if (this.detailCtx) R.drawCharPreview(this.detailCtx, this.focusChar, fr, 120, 100, this.focusPalette);
     } else if (this.screen === 'arena') {
-      if ((this.arenaTick = (this.arenaTick || 0) + 1) % 3 === 0) {
-        for (const a of ARENA_LIST) {
-          const cv = this.arenaCards[a.id].querySelector('canvas');
-          const cx = cv.getContext('2d');
-          cx.imageSmoothingEnabled = false;
-          R.drawArena(cx, a, this.time);
-          R.drawArenaOverlay(cx, a, this.time);
-        }
+      // Optimasi 10 arena: gambar penuh pada tick pertama lalu update bergantian 2 arena per frame + arena terpilih
+      const tick = (this.arenaTick = (this.arenaTick || 0) + 1);
+      const visibleArenas = ARENA_LIST.filter((a) => !this.arenaCards[a.id].hidden);
+      const initAll = tick <= 2;
+      for (let idx = 0; idx < visibleArenas.length; idx++) {
+        const a = visibleArenas[idx];
+        const isFocused = a.id === this.sel.arena;
+        if (!initAll && !isFocused && (idx % 4 !== tick % 4)) continue;
+        if (!initAll && isFocused && tick % 2 !== 0) continue;
+        const cv = this.arenaCards[a.id].querySelector('canvas');
+        const cx = cv.getContext('2d');
+        cx.imageSmoothingEnabled = false;
+        R.drawArena(cx, a, this.time);
+        R.drawArenaOverlay(cx, a, this.time);
       }
     } else if (this.screen === 'result' && this.resultCtx) {
       R.drawCharPreview(this.resultCtx, this.resultChar, fr, 120, 100, this.resultPalette);

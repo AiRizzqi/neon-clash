@@ -28,6 +28,7 @@ export const DEFAULT_KEYBINDS = {
     grab: 'KeyO',
     special: 'KeyL',
     mode: 'KeyT',
+    burst: 'KeyB',
   },
   p2: {
     left: 'ArrowLeft',
@@ -42,6 +43,7 @@ export const DEFAULT_KEYBINDS = {
     grab: 'Numpad6',
     special: 'Numpad3',
     mode: 'Numpad0',
+    burst: 'NumpadSubtract',
   },
 };
 
@@ -54,6 +56,7 @@ export const P2_ALT_KEYS = {
   Quote: 'grab',
   BracketLeft: 'special',
   BracketRight: 'mode',
+  Backslash: 'burst',
 };
 
 export function createDefaultData() {
@@ -80,6 +83,11 @@ export function createDefaultData() {
       finishers: 0,
       arcadeClears: 0,
       survivalBestStreak: 0,
+      bossClears: 0,
+      tournamentWins: 0,
+      clashes: 0,
+      bursts: 0,
+      pushBlocks: 0,
     },
     achievements: {},          // { [id]: { unlockedAt } }
     arcade: {
@@ -93,6 +101,16 @@ export function createDefaultData() {
       highScore: 0,
       totalRuns: 0,
       totalWins: 0,
+    },
+    trials: {},                // { [trialId]: true } progres Combo Trials selesai
+    replays: [],               // daftar maks 8 replay ringan berbasis input
+    daily: {                   // progres Daily Challenge per tanggal lokal YYYY-MM-DD
+      date: '',
+      completed: {},
+    },
+    boss: {
+      clears: 0,
+      bestTimeSec: 0,
     },
     palettes: { kaze: 0, volt: 0, sora: 0, titan: 0 },
     keybinds: {
@@ -128,8 +146,13 @@ function mergeDeep(base, saved) {
       out[k] = sv;
     }
   }
-  // Pertahankan kunci dinamis (achievements, clearsByChar)
+  // Pertahankan kunci dinamis (achievements, clearsByChar, trials, replays, daily)
   if (saved.achievements && typeof saved.achievements === 'object') out.achievements = { ...saved.achievements };
+  if (saved.trials && typeof saved.trials === 'object') out.trials = { ...saved.trials };
+  if (Array.isArray(saved.replays)) out.replays = saved.replays.slice(0, 8);
+  if (saved.daily && typeof saved.daily === 'object') {
+    out.daily = { date: saved.daily.date || '', completed: { ...(saved.daily.completed || {}) } };
+  }
   if (saved.arcade?.clearsByChar && typeof saved.arcade.clearsByChar === 'object') {
     out.arcade.clearsByChar = { ...saved.arcade.clearsByChar };
   }
@@ -233,6 +256,67 @@ export class StorageManager {
     if (score > s.highScore) s.highScore = score;
     if (streak > this.data.profile.survivalBestStreak) {
       this.data.profile.survivalBestStreak = streak;
+    }
+    this.save(true);
+  }
+
+  markTrialComplete(trialId) {
+    this.data.trials[trialId] = true;
+    this.save(true);
+  }
+
+  isTrialComplete(trialId) {
+    return !!this.data.trials[trialId];
+  }
+
+  saveReplay(replayObj) {
+    if (!replayObj || !replayObj.id) return false;
+    // Cegah duplikasi jika user menekan simpan dua kali pada replay yang sama
+    this.data.replays = (this.data.replays || []).filter((r) => r.id !== replayObj.id);
+    this.data.replays.unshift(replayObj);
+    if (this.data.replays.length > 8) this.data.replays.length = 8;
+    this.save(true);
+    return true;
+  }
+
+  deleteReplay(id) {
+    if (!id) return false;
+    const before = (this.data.replays || []).length;
+    this.data.replays = (this.data.replays || []).filter((r) => r.id !== id);
+    if (this.data.replays.length !== before) {
+      this.save(true);
+      return true;
+    }
+    return false;
+  }
+
+  /** Validasi & impor file JSON replay lintas perangkat secara aman. */
+  importReplayJson(jsonText) {
+    try {
+      const obj = typeof jsonText === 'string' ? JSON.parse(jsonText) : jsonText;
+      if (!obj || typeof obj !== 'object' || !obj.cfg || !Array.isArray(obj.events)) {
+        return { ok: false, reason: 'Format file replay tidak valid.' };
+      }
+      if (!obj.cfg.p1 || !obj.cfg.p2 || typeof obj.seed !== 'number') {
+        return { ok: false, reason: 'Data karakter atau seed replay tidak lengkap.' };
+      }
+      if (!obj.id) obj.id = 'rep_imp_' + Date.now();
+      this.saveReplay(obj);
+      return { ok: true, replay: obj };
+    } catch {
+      return { ok: false, reason: 'Gagal membaca JSON replay (file rusak).' };
+    }
+  }
+
+  getReplays() {
+    return this.data.replays || [];
+  }
+
+  recordBossClear(timeSec) {
+    this.data.boss.clears++;
+    this.data.profile.bossClears++;
+    if (timeSec > 0 && (!this.data.boss.bestTimeSec || timeSec < this.data.boss.bestTimeSec)) {
+      this.data.boss.bestTimeSec = Math.round(timeSec * 10) / 10;
     }
     this.save(true);
   }

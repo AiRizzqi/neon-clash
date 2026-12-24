@@ -129,7 +129,7 @@ export class AchievementManager {
    * dan mengecek seluruh Achievement yang baru terbuka.
    */
   recordMatch(res) {
-    if (!res || res.mode === 'training') return [];
+    if (!res || res.mode === 'training' || res.mode === 'trials' || res.isReplay) return [];
     const p = this.store.data.profile;
     const s1 = res.stats && res.stats[0] ? res.stats[0] : null;
     p.matchesPlayed++;
@@ -151,6 +151,9 @@ export class AchievementManager {
       p.specials += s1.specials || 0;
       p.modes += s1.modes || 0;
       p.finishers += s1.finishers || 0;
+      p.clashes = (p.clashes || 0) + (s1.clashes || 0);
+      p.bursts = (p.bursts || 0) + (s1.bursts || 0);
+      p.pushBlocks = (p.pushBlocks || 0) + (s1.pushBlocks || 0);
     }
     return this.evaluate();
   }

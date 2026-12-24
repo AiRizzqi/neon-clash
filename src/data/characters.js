@@ -63,6 +63,22 @@ export const BALANCE = {
   maxSigCancels: 4,          // batas maksimal cancel beruntun dalam 1 rangkaian combo
   sigCancelWindow: 12,       // jendela timing manual (frame) setelah active untuk melanjutkan combo
   sigFinisherHitstop: 4,     // tambahan hitstop singkat pada finisher Signature Combo
+  // --- Sistem NEON CLASH 4.0 (Clash, Wall Splat/Bounce, Burst Escape, Push Block, Delayed Wake-Up) ---
+  clashHitstop: 10,          // hitstop dramatis saat dua serangan bertabrakan (Clash)
+  clashPush: 4.4,            // dorongan mundur kedua petarung saat Clash (0 damage)
+  wallZone: 26,              // jarak dari dinding kiri/kanan untuk memicu Wall Splat / Wall Bounce
+  wallSplatFrames: 22,       // durasi terbatas Wall Splat (maks 1x per combo)
+  wallBounceVx: 2.6,         // pantulan horizontal menjauhi dinding saat Wall Bounce
+  wallBounceVy: 5.4,         // pantulan vertikal ke atas saat Wall Bounce (maks 1x per combo)
+  burstCost: 70,             // biaya energi Burst Escape (Combo Breaker)
+  burstCooldown: 360,        // cooldown 6 detik agar Burst tidak bisa di-spam
+  burstInvuln: 14,           // invulnerability terbatas saat Burst Escape (tidak pernah tanpa batas)
+  burstPush: 7.5,            // dorongan kuat menjauhkan penyerang saat Burst Escape
+  burstFrames: 14,           // durasi animasi Burst Escape
+  pushBlockCost: 25,         // biaya energi Push Block saat menahan serangan (0 damage)
+  pushBlockCooldown: 36,     // cooldown singkat Push Block
+  pushBlockForce: 6.4,       // dorongan mundur lawan saat Push Block
+  maxDelayWakeup: 24,        // batas maksimal penundaan Delayed Wake-Up (0.4 detik, tanpa invuln ekstra)
   roundTime: 90,             // detik per ronde
   roundsToWin: 2,            // Best of 3
 };

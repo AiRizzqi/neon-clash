@@ -29,9 +29,10 @@ const BUTTON_MAP = {
   5: 'unblock',
   6: 'grab',
   7: 'mode',
+  8: 'burst',
 };
 
-const ALL_ACTIONS = ['left', 'right', 'down', 'jump', 'dash', 'punch', 'kick', 'style', 'unblock', 'grab', 'special', 'mode'];
+const ALL_ACTIONS = ['left', 'right', 'down', 'jump', 'dash', 'punch', 'kick', 'style', 'unblock', 'grab', 'special', 'mode', 'burst'];
 
 export class GamepadManager {
   constructor() {

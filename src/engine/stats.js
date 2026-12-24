@@ -24,6 +24,10 @@ export function createEmptyPlayerStats() {
     specials: 0,
     modes: 0,
     finishers: 0,
+    clashes: 0,
+    bursts: 0,
+    pushBlocks: 0,
+    wallImpacts: 0,
   };
 }
 
@@ -146,6 +150,27 @@ export class MatchStats {
         if (fi >= 0) this.players[fi].modes++;
         break;
       }
+      case 'clash': {
+        this.players[0].clashes++;
+        this.players[1].clashes++;
+        break;
+      }
+      case 'burstEscape': {
+        const fi = this.idxOf(e.fighter, fighters);
+        if (fi >= 0) this.players[fi].bursts++;
+        break;
+      }
+      case 'pushBlock': {
+        const fi = this.idxOf(e.fighter, fighters);
+        if (fi >= 0) this.players[fi].pushBlocks++;
+        break;
+      }
+      case 'wallSplat':
+      case 'wallBounce': {
+        const ai = this.idxOf(e.attacker, fighters);
+        if (ai >= 0) this.players[ai].wallImpacts++;
+        break;
+      }
       case 'finisherKO': {
         const ai = this.idxOf(e.attacker, fighters);
         const di = this.idxOf(e.defender, fighters);
@@ -185,5 +210,9 @@ export function mergePlayerStats(target, add) {
   target.specials += add.specials || 0;
   target.modes += add.modes || 0;
   target.finishers += add.finishers || 0;
+  target.clashes += add.clashes || 0;
+  target.bursts += add.bursts || 0;
+  target.pushBlocks += add.pushBlocks || 0;
+  target.wallImpacts += add.wallImpacts || 0;
   return target;
 }

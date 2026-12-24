@@ -476,7 +476,93 @@ export function computePose(art, a) {
       break;
     }
     case STATE.KO: p = mix(art.hit, art.ko, ease(clamp(a.koFrame / 18, 0, 1))); break;
-    case STATE.WIN: p = copyPose(art.win); p.hf[1] += Math.sin(a.tick * 0.15) * 1.2; break;
+    case STATE.DEFEAT: {
+      // Animasi kekalahan unik tiap karakter (berlutut / melemah)
+      if (art.id === 'kaze') {
+        p = over(art.crouch, { hip: [-2, -11], chest: [2, -21], head: [5, -28], hf: [11, -18], hb: [2, -16], ff: [9, 0], fb: [-9, 0], wa: 1.52 });
+      } else if (art.id === 'volt') {
+        p = over(art.crouch, { hip: [-2, -12], chest: [4, -22], head: [7, -29], hf: [6, -20], hb: [-4, -18], ff: [10, 0], fb: [-9, 0] });
+      } else if (art.id === 'sora') {
+        p = over(art.crouch, { hip: [-1, -13], chest: [4, -23], head: [6, -30], hf: [11, -8], hb: [-5, -18], ff: [11, 0], fb: [-9, 0] });
+      } else {
+        p = over(art.crouch, { hip: [0, -16], chest: [5, -27], head: [8, -33], hf: [8, -14], hb: [-6, -15], ff: [10, 0], fb: [-10, 0] });
+      }
+      break;
+    }
+    case STATE.WALL_SPLAT: {
+      // Menempel sejenak di dinding akibat bantingan serangan berat
+      p = copyPose(art.hit);
+      p.hip = [-4, -24]; p.chest = [-6, -37]; p.head = [-7, -45];
+      p.hf = [6, -46]; p.hb = [-12, -42]; p.ff = [5, -6]; p.fb = [-7, -4];
+      break;
+    }
+    case STATE.BURST: {
+      // Burst Escape: dada membusung & kedua tangan terbentang melepaskan ledakan energi
+      p = over(art.idle, { hip: [0, -22], chest: [3, -36], head: [2, -45], hf: [20, -40], hb: [-16, -38], ff: [12, -2], fb: [-12, -2] });
+      break;
+    }
+    case STATE.CLASH_RECOIL: {
+      // Terdorong mundur sambil menjaga keseimbangan saat Clash
+      p = over(art.block, { hip: [-3, -19], chest: [-5, -31], head: [-5, -39], hf: [13, -35], hb: [-6, -28], ff: [12, 0], fb: [-11, 0] });
+      break;
+    }
+    case STATE.INTRO: {
+      // FASE 5: Animasi Intro unik setiap karakter
+      const f = a.introFrame || 0;
+      const base = copyPose(art.idle);
+      if (art.id === 'kaze') {
+        // Menarik pedang cyan dari sarung rendah -> ayunan siap bertarung
+        const low = over(art.crouch, { hip: [-2, -16], chest: [1, -28], head: [2, -36], hf: [-4, -22], hb: [4, -22], wa: 2.8 });
+        const draw = over(base, { hf: [18, -42], hb: [-4, -28], chest: [5, -35], wa: -0.9 });
+        p = f < 22 ? low : f < 46 ? mix(low, draw, ease((f - 22) / 24)) : mix(draw, base, ease(clamp((f - 46) / 20, 0, 1)));
+      } else if (art.id === 'volt') {
+        // Memukulkan kedua kepalan tangan dua kali memicu percikan listrik
+        const wide = over(base, { hf: [18, -35], hb: [-8, -35], chest: [0, -34] });
+        const clap = over(base, { hf: [11, -34], hb: [9, -34], chest: [4, -33], head: [5, -41] });
+        const cyc = Math.sin(clamp(f / 46, 0, 1) * Math.PI * 4);
+        p = f < 48 ? mix(wide, clap, cyc > 0 ? 1 : 0.15) : mix(clap, base, ease(clamp((f - 48) / 18, 0, 1)));
+      } else if (art.id === 'sora') {
+        // Putaran akrobatik singkat -> mendarat ke posisi tendangan siap
+        const leap = over(art.jumpUp, { hip: [0, -34], chest: [2, -46], head: [3, -54], ff: [14, -24], fb: [-10, -18], rot: clamp(f / 32, 0, 1) * Math.PI * 2 });
+        const ready = over(base, { hip: [2, -20], chest: [-4, -33], head: [-5, -41], ff: [20, -16], fb: [-8, 0], hf: [12, -36], hb: [-6, -32] });
+        p = f < 32 ? leap : f < 52 ? mix(art.crouch, ready, ease((f - 32) / 20)) : mix(ready, base, ease(clamp((f - 52) / 16, 0, 1)));
+      } else {
+        // TITAN-X: sistem menyala -> mengangkat & mengunci kedua lengan piston hidrolik
+        const boot = over(art.crouch, { hip: [0, -17], chest: [3, -29], head: [5, -36], hf: [6, -18], hb: [-4, -18] });
+        const flex = over(base, { hip: [0, -21], chest: [-2, -35], head: [-1, -43], hf: [22, -44], hb: [-12, -42], stretch: true });
+        p = f < 24 ? mix(boot, base, ease(f / 24)) : f < 48 ? mix(base, flex, ease((f - 24) / 24)) : mix(flex, base, ease(clamp((f - 48) / 18, 0, 1)));
+      }
+      break;
+    }
+    case STATE.WIN: {
+      // FASE 6: Animasi Kemenangan unik tiap karakter (bukan generik!)
+      const f = a.winFrame || a.frame || 0;
+      const base = copyPose(art.idle);
+      if (art.id === 'kaze') {
+        // Membersihkan bilah pedang (chiburi) lalu menyarungkannya dengan tenang
+        const flick = over(base, { hf: [20, -24], hb: [-5, -28], chest: [5, -34], wa: 0.45 });
+        const sheathe = over(base, { hf: [-3, -23], hb: [3, -22], chest: [-1, -34], head: [-1, -42], wa: 2.75 });
+        p = f < 22 ? mix(base, flick, ease(f / 22)) : mix(flick, sheathe, ease(clamp((f - 22) / 26, 0, 1)));
+      } else if (art.id === 'volt') {
+        // Mengangkat tinju tinggi ke langit dengan percikan listrik + pompa semangat
+        const pump = Math.sin(a.tick * 0.2) * 2.2;
+        p = over(base, { hip: [1, -22], chest: [3, -36], head: [4, -44], hf: [11, -60 + pump], hb: [-8, -32], ff: [12, 0], fb: [-9, 0] });
+      } else if (art.id === 'sora') {
+        // Putaran akrobatik di udara lalu mendarat dalam pose akhir elegan
+        if (f < 26) {
+          const k = f / 26;
+          p = over(art.jumpUp, { hip: [0, -24 - Math.sin(k * Math.PI) * 16], chest: [0, -36 - Math.sin(k * Math.PI) * 16], head: [0, -44 - Math.sin(k * Math.PI) * 16], ff: [16, -24], fb: [-14, -20], rot: k * Math.PI * 2 });
+        } else {
+          const finale = over(base, { hip: [2, -21], chest: [-2, -35], head: [1, -43], hf: [12, -54], hb: [-11, -30], ff: [14, -2], fb: [-9, 0] });
+          p = mix(art.crouch, finale, ease(clamp((f - 26) / 16, 0, 1)));
+        }
+      } else {
+        // TITAN-X: mengangkat lengan hidrolik ke atas sambil menyalakan reaktor dada
+        const lift = over(base, { hip: [0, -21], chest: [-1, -35], head: [0, -43], hf: [14, -64], hb: [-10, -34], ff: [12, 0], fb: [-10, 0], stretch: f > 18 });
+        p = mix(base, lift, ease(clamp(f / 24, 0, 1)));
+      }
+      break;
+    }
     default: p = idlePose(art, a);
   }
   // Angkat badan untuk karakter berkaki panjang (Sora) — kecuali saat jongkok/K.O.
@@ -786,7 +872,7 @@ const VOLT = makeArt({
       }
       c.restore();
     };
-    const electrified = a.energyFull || a.moveKey === 'special' || a.modeActive || a.state === STATE.FINISHER;
+    const electrified = a.energyFull || a.moveKey === 'special' || a.modeActive || a.state === STATE.FINISHER || a.state === STATE.WIN || (a.state === STATE.INTRO && (a.introFrame || 0) >= 16);
     // lengan belakang
     r.limb2(J.shB, J.elB, J.hB, 4, skin);
     r.disc(J.hB, 3.4, glove); r.dot([J.hB[0] + 1, J.hB[1] - 1], 2, hl);
@@ -951,8 +1037,8 @@ const TITAN = makeArt({
     r.line(J.hip, J.chest, 13, steel);
     r.line([J.hip[0] - 6, J.hip[1] - 1], [J.hip[0] + 6, J.hip[1] - 1], 4, dark, 'f');
     r.box(J.chest[0] - 6, J.chest[1] + 0, 12, 3, steel2, false);
-    // reaktor plasma di dada (menyala terang merah-hijau saat REACTOR MODE atau FINISHER)
-    const reactorHot = a.modeActive || a.state === STATE.FINISHER;
+    // reaktor plasma di dada (menyala terang saat REACTOR MODE, FINISHER, INTRO, WIN, atau Boss Telegraph)
+    const reactorHot = a.modeActive || a.state === STATE.FINISHER || a.state === STATE.WIN || (a.state === STATE.INTRO && (a.introFrame || 0) > 20) || (a.bossTelegraph > 0);
     r.disc([J.chest[0] + 1.5, J.chest[1] + 4], reactorHot ? 4 : 3, '#06260f', false);
     r.dot([J.chest[0] + 1.5, J.chest[1] + 4], reactorHot ? 4 : 3, reactorHot ? red : green);
     r.glow([J.chest[0] + 1.5, J.chest[1] + 4], (reactorHot ? 12 : 7) + pulse * 3, reactorHot ? red : green, reactorHot ? 0.55 : 0.28);

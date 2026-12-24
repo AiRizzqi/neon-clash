@@ -21,7 +21,7 @@ import { GamepadManager } from './gamepad.js';
 
 const HOTKEYS = { KeyH: 'debug', KeyM: 'mute', KeyP: 'pause', KeyF: 'fullscreen', Escape: 'pause' };
 export const HELD_ACTIONS = ['left', 'right', 'down'];
-export const PRESS_ACTIONS = ['jump', 'dash', 'punch', 'kick', 'style', 'unblock', 'special', 'grab', 'mode'];
+export const PRESS_ACTIONS = ['jump', 'dash', 'punch', 'kick', 'style', 'unblock', 'special', 'grab', 'mode', 'burst'];
 export const ALL_ACTIONS = [...HELD_ACTIONS, ...PRESS_ACTIONS];
 
 const P1_EXTRA_KEYS = { KeyG: 'grab' }; // G tetap menjadi alias Grab untuk P1
@@ -29,16 +29,17 @@ const P1_EXTRA_KEYS = { KeyG: 'grab' }; // G tetap menjadi alias Grab untuk P1
 /** Memformat kode tombol DOM menjadi label ringkas untuk UI. */
 export function formatKeyCode(code) {
   if (!code) return '-';
-  if (code.startsWith('Key')) return code.slice(3);
-  if (code.startsWith('Digit')) return code.slice(5);
-  if (code.startsWith('Numpad')) return 'NUM' + code.slice(6);
   const map = {
     ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓',
     ShiftLeft: 'L-SHIFT', ShiftRight: 'R-SHIFT',
     Comma: ',', Period: '.', Slash: '/', Semicolon: ';', Quote: "'",
-    BracketLeft: '[', BracketRight: ']', Space: 'SPACE',
+    BracketLeft: '[', BracketRight: ']', Backslash: '\\', NumpadSubtract: 'NUM-', Space: 'SPACE',
   };
-  return map[code] || code.toUpperCase();
+  if (map[code]) return map[code];
+  if (code.startsWith('Key')) return code.slice(3);
+  if (code.startsWith('Digit')) return code.slice(5);
+  if (code.startsWith('Numpad')) return 'NUM' + code.slice(6);
+  return code.toUpperCase();
 }
 
 function makeChannel() {

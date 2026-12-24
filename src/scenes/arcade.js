@@ -35,7 +35,7 @@ export const ARCADE_ENDINGS = {
   },
 };
 
-const STAGE_ARENAS = ['dojo', 'neon', 'magma', 'storm'];
+const STAGE_ARENAS = ['cherry_plaza', 'sunset_pier', 'cyber_grid', 'storm'];
 const STAGE_DIFFS = ['easy', 'normal', 'hard', 'boss'];
 
 /** Menyusun 4 lawan Arcade secara teratur (3 karakter lain + 1 Final Boss). */

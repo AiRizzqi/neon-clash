@@ -45,18 +45,23 @@ export const STATE = {
   PHANTOM_STEP: 'PHANTOM_STEP',           // dash khusus Kaze saat Phantom Stance
   AIR_DASH: 'AIR_DASH',                   // 1 Air Dash tambahan Sora saat Flow State
   FINISHER: 'FINISHER',                   // koreografi Cinematic Finisher saat K.O.
+  INTRO: 'INTRO',                         // animasi masuk khas karakter di awal ronde 1
+  WALL_SPLAT: 'WALL_SPLAT',               // menempel sesaat di dinding akibat serangan berat (durasi terbatas)
+  BURST: 'BURST',                         // Burst Escape (Combo Breaker 70 energi, 0 damage)
+  CLASH_RECOIL: 'CLASH_RECOIL',           // dorongan mundur singkat akibat Clash dua serangan
   THROW_HOLD: 'THROW_HOLD',               // penyerang menangkap target & membanting
   THROW_BREAK_WINDOW: 'THROW_BREAK_WINDOW', // korban punya 0.20 detik (12 frame) tekan J untuk lepas
   THROWN: 'THROWN',                       // korban sedang dibanting sebelum THROW_IMPACT
   KO: 'KO',
   WIN: 'WIN',
+  DEFEAT: 'DEFEAT',                       // pose kekalahan unik karakter (saat kalah Time Up)
 };
 
 const GROUND_FREE = new Set([STATE.IDLE, STATE.WALK, STATE.CROUCH, STATE.BLOCK]);
-const STUN_STATES = new Set([STATE.HITSTUN, STATE.BLOCKSTUN, STATE.GUARD_BREAK]);
-const GRAB_IMMUNE = new Set([STATE.KO, STATE.KNOCKDOWN, STATE.AIR_JUGGLE, STATE.THROW_HOLD, STATE.THROW_BREAK_WINDOW, STATE.THROWN, STATE.FINISHER]);
+const STUN_STATES = new Set([STATE.HITSTUN, STATE.BLOCKSTUN, STATE.GUARD_BREAK, STATE.WALL_SPLAT]);
+const GRAB_IMMUNE = new Set([STATE.KO, STATE.DEFEAT, STATE.INTRO, STATE.KNOCKDOWN, STATE.AIR_JUGGLE, STATE.THROW_HOLD, STATE.THROW_BREAK_WINDOW, STATE.THROWN, STATE.FINISHER, STATE.BURST]);
 const NORMALS = new Set(['sPunch', 'sKick', 'cPunch', 'cKick']);
-const PRESS_KEYS = ['jump', 'dash', 'punch', 'kick', 'style', 'unblock', 'special', 'grab', 'mode'];
+const PRESS_KEYS = ['jump', 'dash', 'punch', 'kick', 'style', 'unblock', 'special', 'grab', 'mode', 'burst'];
 
 /** Peta moveKey -> token langkah Signature Combo (J, K, SK, U, SU). */
 const MOVE_TOKEN = {
@@ -107,7 +112,7 @@ function pickBufferedSigMove(data, chain, buf, down, onGround) {
 /** Input kosong (dipakai saat intro / ronde selesai). */
 export const EMPTY_INPUT = Object.freeze({
   left: false, right: false, down: false, leftPressed: false, rightPressed: false,
-  jump: false, dash: false, punch: false, kick: false, style: false, unblock: false, special: false, grab: false, mode: false,
+  jump: false, dash: false, punch: false, kick: false, style: false, unblock: false, special: false, grab: false, mode: false, burst: false,
 });
 
 /** Tes tabrakan dua kotak (AABB). Inilah inti deteksi hitbox vs hurtbox. */
@@ -140,8 +145,8 @@ export class Fighter {
     this.colors = this.palette;
   }
 
-  /** Mengembalikan petarung ke kondisi awal ronde (opsi startHp untuk Survival carry-over). */
-  reset(x, facing, startHp = null) {
+  /** Mengembalikan petarung ke kondisi awal ronde (opsi startHp untuk Survival & maxHpOverride untuk Boss). */
+  reset(x, facing, startHp = null, maxHpOverride = null) {
     this.x = x;
     this.y = STAGE.floorY;
     this.vx = 0;
@@ -149,7 +154,7 @@ export class Fighter {
     this.facing = facing;       // 1 = menghadap kanan, -1 = kiri
     this.onGround = true;
 
-    this.maxHp = this.data.stats.hp;
+    this.maxHp = maxHpOverride || this.data.stats.hp;
     this.hp = startHp !== null ? Math.max(1, Math.min(this.maxHp, Math.round(startHp))) : this.maxHp;
     this.hpGhost = this.hp;     // bar kuning yang menyusut perlahan
     this.ghostDelay = 0;
@@ -164,6 +169,8 @@ export class Fighter {
     this.clearMove();
 
     this.stun = 0;
+    this.skipStunTick = false;  // konsistensi hitstun 100% identik di frame genap/ganjil
+    this.lastUpdatedTick = -1;
     this.landLag = 0;
     this.kdTimer = 0;           // timer terbaring di lantai saat KNOCKDOWN
     this.dashLeft = 0;
@@ -226,6 +233,20 @@ export class Fighter {
     this.lastHitHeavy = false;  // untuk variasi reaksi tubuh light vs heavy hit
     this.juggleHitSeq = 0;      // variasi reaksi tubuh tiap hit air juggle
     this.kdTotal = BALANCE.knockdownGroundFrames;
+
+    // Sistem NEON CLASH 4.0 (Wall Interaction, Burst Escape, Push Block, Delayed Wake-Up, Intro)
+    this.wallBounceUsed = false;  // maks 1 Wall Bounce per combo (reset saat comboTaken = 0)
+    this.wallSplatUsed = false;   // maks 1 Wall Splat per combo
+    this.burstCd = 0;             // cooldown Burst Escape (360 frame)
+    this.burstTimer = 0;
+    this.pushBlockCd = 0;         // cooldown Push Block
+    this.pushBlocked = 0;         // frame dorongan mundur akibat Push Block lawan
+    this.delayWakeUsed = 0;       // total frame Delayed Wake-Up terpakai pada knockdown saat ini
+    this.delayWakeNotified = false;
+    this.clashRecoil = 0;
+    this.introFrame = 0;
+    this.winFrame = 0;
+    this.bossTelegraph = 0;       // penanda visual peringatan serangan besar Boss Battle
 
     // Sistem Defense & Defense Break
     this.defBreakAmount = 0;    // pengurangan Defense sementara (tidak pernah menumpuk)
@@ -363,6 +384,7 @@ export class Fighter {
    * ------------------------------------------------------------------ */
   update(input, opp, world) {
     this.tick++;
+    this.lastUpdatedTick = world.tick ?? this.tick;
     this.stateFrame++;
     if (this.hitFlash > 0) this.hitFlash--;
     if (this.armorFlash > 0) this.armorFlash--;
@@ -377,6 +399,10 @@ export class Fighter {
     if (this.dashCd > 0) this.dashCd--;
     if (this.unblockCd > 0) this.unblockCd--;
     if (this.grabCd > 0) this.grabCd--;
+    if (this.burstCd > 0) this.burstCd--;
+    if (this.pushBlockCd > 0) this.pushBlockCd--;
+    if (this.pushBlocked > 0) this.pushBlocked--;
+    if (this.bossTelegraph > 0) this.bossTelegraph--;
     if (this.invuln > 0) this.invuln--;
     // Timer durasi Character Mode (fixed timestep 60 FPS)
     if (this.modeActive && this.state !== STATE.FINISHER && this.state !== STATE.KO) {
@@ -401,12 +427,28 @@ export class Fighter {
 
     // ---- STATE MACHINE ----
     switch (this.state) {
+      case STATE.INTRO:
+        this.introFrame++;
+        this.vx = 0;
+        break;
       case STATE.KO:
         this.koFrame++;
         if (this.onGround) this.vx *= 0.85;
         break;
+      case STATE.DEFEAT:
+        if (this.onGround) this.vx *= 0.82;
+        break;
       case STATE.WIN:
+        this.winFrame++;
         this.vx *= 0.8;
+        break;
+      case STATE.BURST:
+        if (this.onGround) this.vx *= 0.78;
+        if (--this.burstTimer <= 0) this.setState(this.onGround ? STATE.IDLE : STATE.JUMP);
+        break;
+      case STATE.CLASH_RECOIL:
+        if (this.onGround) this.vx *= 0.82;
+        if (--this.clashRecoil <= 0) this.setState(this.onGround ? STATE.IDLE : STATE.JUMP);
         break;
       case STATE.THROW_HOLD:
         this.updateThrowHold(world);
@@ -435,10 +477,28 @@ export class Fighter {
         this.updateTechRoll(opp, world);
         break;
       case STATE.AIR_JUGGLE:
+        if (this.tryBurstEscape(opp, world)) break;
         this.updateAirJuggle();
         break;
+      case STATE.WALL_SPLAT:
+        if (this.tryBurstEscape(opp, world)) break;
+        this.vx = 0;
+        this.vy = 0;
+        if (--this.stun <= 0) {
+          this.comboTaken = 0;
+          this.wallBounceUsed = false;
+          this.wallSplatUsed = false;
+          this.setState(this.onGround ? STATE.IDLE : STATE.JUMP);
+        }
+        break;
       case STATE.HITSTUN:
+        if (this.tryBurstEscape(opp, world)) break;
+        this.updateStun();
+        break;
       case STATE.BLOCKSTUN:
+        if (this.tryPushBlock(opp, world)) break;
+        this.updateStun();
+        break;
       case STATE.GUARD_BREAK:
         this.updateStun();
         break;
@@ -755,11 +815,95 @@ export class Fighter {
     this.afterimages.push({ ...this.getAnim(), life: 10, maxLife: 10 });
   }
 
-  /* ---------------- State: stun & knockdown ---------------- */
+  /* ---------------- State: stun, Burst Escape, Push Block & knockdown ---------------- */
+
+  /**
+   * FASE 3: BURST ESCAPE (Combo Breaker).
+   * Kontrol: tombol B (P1) / NUM- atau \ (P2) ATAU kombinasi U + I bersamaan.
+   * Hanya aktif saat sedang menerima combo (HITSTUN / AIR_JUGGLE / WALL_SPLAT),
+   * butuh 70 energi, cooldown 6 detik, 0 damage, invuln terbatas 14 frame.
+   */
+  tryBurstEscape(opp, world) {
+    const wantsBurst = this.buf.burst > 0 || (this.buf.style > 0 && this.buf.unblock > 0);
+    if (!wantsBurst) return false;
+    this.buf.burst = 0;
+    if (this.buf.style > 0 && this.buf.unblock > 0) { this.buf.style = 0; this.buf.unblock = 0; }
+
+    if (this.comboTaken < 1 || this.energy < BALANCE.burstCost || this.burstCd > 0) {
+      world.emit('deny', { fighter: this });
+      return false;
+    }
+    this.energy = Math.max(0, this.energy - BALANCE.burstCost);
+    this.burstCd = BALANCE.burstCooldown;
+    this.burstTimer = BALANCE.burstFrames;
+    this.invuln = BALANCE.burstInvuln + 1; // invulnerability terbatas, TIDAK tanpa batas
+    this.stun = 0;
+    this.comboTaken = 0;
+    this.juggleHits = 0;
+    this.juggleLimitHit = false;
+    this.juggleAirFrames = 0;
+    this.wallBounceUsed = false;
+    this.wallSplatUsed = false;
+    this.vx = 0;
+    if (!this.onGround) this.vy = -1.8;
+    this.setState(STATE.BURST);
+
+    // Dorong penyerang menjauh & hentikan rangkaian combo lawan (0 damage!)
+    if (opp && opp.state !== STATE.KO && opp.state !== STATE.FINISHER) {
+      const pushDir = opp.x >= this.x ? 1 : -1;
+      opp.resetSigChain();
+      if (Math.abs(opp.x - this.x) < 128) {
+        if (opp.isAttacking()) opp.clearMove();
+        opp.setState(STATE.CLASH_RECOIL);
+        opp.clashRecoil = 14;
+        opp.vx = pushDir * BALANCE.burstPush;
+      }
+    }
+    world.hitstop = Math.max(world.hitstop, 8);
+    world.emit('burstEscape', { fighter: this, opponent: opp });
+    return true;
+  }
+
+  /**
+   * FASE 4: PUSH BLOCK.
+   * Saat menahan serangan (BLOCKSTUN), tekan Dash (Shift) dengan >= 25 energi
+   * untuk mendorong lawan menjauh (0 damage, tidak membatalkan Grab/Unblockable).
+   */
+  tryPushBlock(opp, world) {
+    if (this.buf.dash <= 0) return false;
+    this.buf.dash = 0;
+    if (this.energy < BALANCE.pushBlockCost || this.pushBlockCd > 0) {
+      world.emit('deny', { fighter: this });
+      return false;
+    }
+    this.energy = Math.max(0, this.energy - BALANCE.pushBlockCost);
+    this.pushBlockCd = BALANCE.pushBlockCooldown;
+    if (opp && opp.state !== STATE.KO && opp.state !== STATE.THROW_HOLD) {
+      const away = opp.x >= this.x ? 1 : -1;
+      if (Math.abs(opp.x - this.x) < 110) {
+        opp.pushBlocked = 10; // cegah lunge serangan lawan menimpa dorongan Push Block
+        opp.x = clampX(opp.x + away * 10);
+        opp.vx = away * BALANCE.pushBlockForce;
+        this.vx = -away * 2.0;
+      }
+    }
+    world.hitstop = Math.max(world.hitstop, 4);
+    world.emit('pushBlock', { fighter: this, opponent: opp });
+    return false; // tetap menyelesaikan sisa blockstun secara adil
+  }
+
   updateStun() {
+    if (this.skipStunTick) {
+      this.skipStunTick = false;
+      return;
+    }
     if (this.onGround) this.vx *= STAGE.friction;
     if (--this.stun <= 0) {
-      if (this.state !== STATE.BLOCKSTUN) this.comboTaken = 0;
+      if (this.state !== STATE.BLOCKSTUN) {
+        this.comboTaken = 0;
+        this.wallBounceUsed = false;
+        this.wallSplatUsed = false;
+      }
       this.setState(this.onGround ? STATE.IDLE : STATE.JUMP);
     }
   }
@@ -770,6 +914,8 @@ export class Fighter {
     this.juggleLimitHit = false;
     this.juggleAirFrames = 0;
     this.techRollUsed = false; // reset izin Tech Roll untuk knockdown baru ini
+    this.delayWakeUsed = 0;
+    this.delayWakeNotified = false;
     this.setState(STATE.KNOCKDOWN);
     this.kdTimer = groundFrames;
     this.kdTotal = groundFrames;
@@ -814,13 +960,26 @@ export class Fighter {
           return;
         }
       }
+      // FASE 4: DELAYED WAKE-UP — tahan S di lantai untuk menunda bangun hingga maks 24 frame (tanpa invuln ekstra)
+      if (this.kdTimer <= 1 && this.input.down && this.delayWakeUsed < BALANCE.maxDelayWakeup) {
+        this.delayWakeUsed++;
+        this.kdTimer = 1;
+        if (!this.delayWakeNotified) {
+          this.delayWakeNotified = true;
+          world.emit('delayedWakeup', { fighter: this });
+        }
+        return;
+      }
       if (--this.kdTimer <= 0) {
         this.comboTaken = 0;
         this.juggleHits = 0;
         this.juggleLimitHit = false;
         this.juggleAirFrames = 0;
+        this.wallBounceUsed = false;
+        this.wallSplatUsed = false;
         this.techRollUsed = false;
-        this.invuln = BALANCE.wakeupInvuln; // kebal singkat saat bangun
+        this.delayWakeUsed = 0;
+        this.invuln = BALANCE.wakeupInvuln; // kebal singkat hanya saat bangun
         this.setState(STATE.IDLE);
       }
     }
@@ -1252,7 +1411,9 @@ export class Fighter {
 
     // --- gerak selama menyerang (lunge / dash pendek / rush / peluncuran) ---
     if (this.onGround) {
-      if (m.rush && inActive) this.vx = this.facing * m.rush;
+      if (this.pushBlocked > 0) {
+        this.vx *= 0.88; // hormati dorongan mundur Push Block lawan
+      } else if (m.rush && inActive) this.vx = this.facing * m.rush;
       else if (m.dashSpeed && inActive) {
         this.vx = this.facing * m.dashSpeed; // Kaze Phantom Pierce: dash pendek sambil menusuk
         if (f % 2 === 0) this.pushAfterimage();
@@ -1290,6 +1451,8 @@ export class Fighter {
           world.emit('projectile', { fighter: this, projectile: p });
         }
       } else if (this.rehit <= 0 && this.hitsDone < (m.hits || 1) && opp) {
+        // FASE 1: CLASH SYSTEM — jika kedua hitbox aktif non-light/non-grab/non-unblockable bertabrakan
+        if (checkClash(this, opp, world)) return;
         const hb = this.getHitbox(opp);
         const hurt = opp.getHurtbox();
         if (hb && rectsOverlap(hb, hurt)) {
@@ -1525,7 +1688,8 @@ export class Fighter {
   }
 
   isInvulnerable() {
-    return this.invuln > 0 || this.state === STATE.KO || this.state === STATE.KNOCKDOWN ||
+    return this.invuln > 0 || this.state === STATE.KO || this.state === STATE.DEFEAT || this.state === STATE.INTRO ||
+      this.state === STATE.KNOCKDOWN || this.state === STATE.BURST ||
       this.state === STATE.THROW_HOLD || this.state === STATE.THROW_BREAK_WINDOW ||
       this.state === STATE.THROWN || this.state === STATE.FINISHER;
   }
@@ -1592,6 +1756,8 @@ export class Fighter {
     if (this.state === STATE.TECH_ROLL) {
       return Math.max(0, BALANCE.techRollStartup + BALANCE.techRollActive + BALANCE.techRollRecovery - this.techRollFrame);
     }
+    if (this.state === STATE.BURST) return this.burstTimer;
+    if (this.state === STATE.CLASH_RECOIL) return this.clashRecoil;
     if (this.state === STATE.THROW_HOLD || this.state === STATE.THROW_BREAK_WINDOW) return this.throwTimer;
     if (this.state === STATE.DASH) return this.dashLeft;
     return this.stateFrame;
@@ -1666,6 +1832,8 @@ export class Fighter {
       modeActive: this.modeActive, modeId: this.data.id,
       lastHitHeavy: this.lastHitHeavy, juggleHitSeq: this.juggleHitSeq,
       kdTimer: this.kdTimer, kdTotal: this.kdTotal,
+      introFrame: this.introFrame, winFrame: this.winFrame,
+      bossTelegraph: this.bossTelegraph,
       finisherId: this.finisherId, finisherFrame: this.finisherFrame,
       vx: this.vx, vy: this.vy, onGround: this.onGround,
       crouch: this.isCrouching(),
@@ -1933,16 +2101,85 @@ export function resolveHit(attacker, defender, move, point, world, dir, isLast) 
     // Finisher berat (U / S+K) menutup combo dengan knockdown bersih agar tidak bisa menjadi infinite
     defender.startKnockdown(dir, Math.max(3.6, kb));
   } else {
+    // FASE 2: WALL BOUNCE (maks 1x per combo) & WALL SPLAT (durasi terbatas, maks 1x per combo)
+    const hitWall = (dir > 0 && defender.x >= STAGE.wallRight - BALANCE.wallZone) ||
+      (dir < 0 && defender.x <= STAGE.wallLeft + BALANCE.wallZone);
+    const bounceEligible = heavy && kb >= 3.8 &&
+      (move.key === 'style' || move.key === 'unblock' || move.key === 'reversal' || move.isSpecial);
+
+    if (hitWall && bounceEligible && !defender.wallBounceUsed && !defender.juggleLimitHit && defender.comboTaken < BALANCE.maxJuggleHits) {
+      defender.wallBounceUsed = true;
+      defender.x = dir > 0 ? STAGE.wallRight : STAGE.wallLeft;
+      defender.startAirJuggle(-dir, BALANCE.wallBounceVx, BALANCE.wallBounceVy, defender.juggleHits === 0);
+      world.hitstop = Math.max(world.hitstop, 8);
+      world.emit('wallBounce', { attacker, defender, move, point: { x: defender.x, y: defender.y - 30 }, dir, damage: dmg });
+      world.emit('hit', { attacker, defender, move, point, dir, damage: dmg, heavy, counterHit: isCounterHit, wallBounce: true });
+      return 'hit';
+    }
+    if (hitWall && heavy && kb >= 3.6 && !defender.wallSplatUsed && defender.onGround) {
+      defender.wallSplatUsed = true;
+      defender.interruptForStun();
+      defender.x = dir > 0 ? STAGE.wallRight : STAGE.wallLeft;
+      defender.setState(STATE.WALL_SPLAT);
+      defender.stun = BALANCE.wallSplatFrames;
+      defender.vx = 0;
+      defender.vy = 0;
+      world.hitstop = Math.max(world.hitstop, 7);
+      world.emit('wallSplat', { attacker, defender, move, point: { x: defender.x, y: defender.y - 30 }, dir, damage: dmg });
+      world.emit('hit', { attacker, defender, move, point, dir, damage: dmg, heavy, counterHit: isCounterHit, wallSplat: true });
+      return 'hit';
+    }
+
     defender.interruptForStun();
     defender.setState(STATE.HITSTUN);
     const extraStun = isCounterHit ? BALANCE.counterHitExtraStun : 0;
     defender.stun = Math.max(8, move.hitstun - (defender.comboTaken - 1) * BALANCE.comboStunDecay) + extraStun;
+    // Jika defender belum menjalani update() pada frame ini, jangan langsung kurangi stun di frame yang sama
+    defender.skipStunTick = world.tick > 0 && defender.lastUpdatedTick !== world.tick;
     defender.vx = dir * (sigTerminal ? kb * 1.25 : kb);
     if (!defender.onGround) defender.vy = Math.min(defender.vy, -2.2);
   }
 
   world.emit('hit', { attacker, defender, move, point, dir, damage: dmg, heavy, counterHit: isCounterHit });
   return 'hit';
+}
+
+/**
+ * FASE 1: CLASH SYSTEM — mendeteksi tabrakan dua hitbox aktif yang memenuhi syarat.
+ * Aturan:
+ *   - Hanya serangan melee non-light (kick/style/launcher/reversal/melee special)
+ *   - Grab & Unblockable TIDAK otomatis Clash
+ *   - 0 damage, 0 double hit, kedua karakter terdorong mundur + hitstop singkat
+ */
+export function canClashMove(move) {
+  return !!move && !move.light && !move.isGrab && !move.unblockable && !move.projectile && !move.beam;
+}
+
+export function checkClash(a, b, world) {
+  if (!a.isAttacking() || !b.isAttacking()) return false;
+  const ma = a.move, mb = b.move;
+  if (!canClashMove(ma) || !canClashMove(mb)) return false;
+  if (a.hitConnected || b.hitConnected) return false;
+  const inA = a.atkFrame >= ma.startupFrames && a.atkFrame < ma.startupFrames + ma.activeFrames;
+  const inB = b.atkFrame >= mb.startupFrames && b.atkFrame < mb.startupFrames + mb.activeFrames;
+  if (!inA || !inB) return false;
+
+  const prevA = a.activeNow, prevB = b.activeNow;
+  a.activeNow = true; b.activeNow = true;
+  const ha = a.getHitbox(b), hb = b.getHitbox(a);
+  a.activeNow = prevA; b.activeNow = prevB;
+  if (!ha || !hb || !rectsOverlap(ha, hb)) return false;
+
+  // CLASH TERJADI: batalkan active frame kedua serangan (0 damage, 0 double hit!)
+  const pt = overlapCenter(ha, hb);
+  a.clearMove(); b.clearMove();
+  a.setState(STATE.CLASH_RECOIL); b.setState(STATE.CLASH_RECOIL);
+  a.clashRecoil = 12; b.clashRecoil = 12;
+  a.vx = -a.facing * BALANCE.clashPush;
+  b.vx = -b.facing * BALANCE.clashPush;
+  world.hitstop = Math.max(world.hitstop, BALANCE.clashHitstop);
+  world.emit('clash', { f1: a, f2: b, point: pt });
+  return true;
 }
 
 /** Apakah `me` sedang diancam serangan/proyektil lawan? (memicu pose BLOCK) */

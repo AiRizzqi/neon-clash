@@ -349,6 +349,37 @@ export class AudioEngine {
         this.tone({ freq: 110, freq2: 55, type: 'sine', dur: 0.72, vol: 0.34, delay: 0.1 });
         this.noise({ dur: 0.6, vol: 0.28, type: 'lowpass', f1: 1800, f2: 200 });
       },
+      // SFX NEON CLASH 4.0: Clash, Wall Splat/Bounce, Burst Escape, Push Block, Boss Warning, Trial Clear
+      clash: () => {
+        this.tone({ freq: 1320, freq2: 2640, type: 'square', dur: 0.14, vol: 0.2 });
+        this.tone({ freq: 980, freq2: 1960, type: 'triangle', dur: 0.16, vol: 0.18, delay: 0.02 });
+        this.noise({ dur: 0.14, vol: 0.28, type: 'highpass', f1: 3000 });
+      },
+      wallImpact: () => {
+        this.noise({ dur: 0.2, vol: 0.42, type: 'lowpass', f1: 1900, f2: 160 });
+        this.tone({ freq: 130, freq2: 42, type: 'sawtooth', dur: 0.22, vol: 0.28 });
+      },
+      burst: () => {
+        this.tone({ freq: 220, freq2: 1560, type: 'sawtooth', dur: 0.28, vol: 0.2 });
+        this.tone({ freq: 110, freq2: 55, type: 'sine', dur: 0.32, vol: 0.34 });
+        this.noise({ dur: 0.26, vol: 0.36, type: 'bandpass', f1: 1600, f2: 4200, q: 1.5 });
+      },
+      pushBlock: () => {
+        this.tone({ freq: 720, freq2: 1380, type: 'triangle', dur: 0.12, vol: 0.18 });
+        this.noise({ dur: 0.1, vol: 0.22, type: 'bandpass', f1: 2400, f2: 4200, q: 2 });
+      },
+      bossWarn: () => {
+        this.tone({ freq: 520, freq2: 390, type: 'square', dur: 0.12, vol: 0.18 });
+        this.tone({ freq: 520, freq2: 390, type: 'square', dur: 0.12, vol: 0.18, delay: 0.14 });
+      },
+      bossPhase: () => {
+        this.tone({ freq: 82, freq2: 260, type: 'sawtooth', dur: 0.45, vol: 0.28 });
+        this.tone({ freq: 164, freq2: 440, type: 'square', dur: 0.35, vol: 0.16, delay: 0.08 });
+        this.noise({ dur: 0.4, vol: 0.34, type: 'lowpass', f1: 2400, f2: 260 });
+      },
+      trialClear: () => {
+        [523, 659, 784, 1046, 1318].forEach((f, i) => this.tone({ freq: f, type: 'triangle', dur: 0.14, vol: 0.16, delay: i * 0.07 }));
+      },
       dash: () => { this.noise({ dur: 0.14, vol: 0.22, f1: 500, f2: 2800, q: 2 }); },
       jump: () => { this.tone({ freq: 280, freq2: 620, dur: 0.09, vol: 0.1 }); },
       land: () => { this.noise({ dur: 0.05, vol: 0.12, type: 'lowpass', f1: 800 }); },

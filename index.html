@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <meta name="theme-color" content="#05050c">
-  <meta name="description" content="NEON CLASH 3.0 - game fighting 2D pixel art arcade berbasis web">
-  <title>NEON CLASH 3.0</title>
+  <meta name="description" content="NEON CLASH 4.0 - game fighting 2D pixel art arcade berbasis web">
+  <title>NEON CLASH 4.0</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%2305050c'/%3E%3Crect x='3' y='3' width='4' height='10' fill='%2300f0ff'/%3E%3Crect x='9' y='3' width='4' height='10' fill='%23ff2bd6'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="style.css">
 </head>
@@ -25,19 +25,30 @@
     <section id="screen-title" class="screen active" aria-label="Layar judul">
       <canvas id="titleCanvas" width="480" height="270"></canvas>
       <div class="title-ui">
-        <div class="title-modes">
-          <button id="btn-start" class="btn btn-primary" data-nav>1P VS AI</button>
-          <button id="btn-pvp" class="btn btn-pvp" data-nav>2P LOCAL (PVP)</button>
-          <button id="btn-arcade" class="btn btn-arcade" data-nav>ARCADE</button>
-          <button id="btn-survival" class="btn btn-survival" data-nav>SURVIVAL</button>
-          <button id="btn-training" class="btn btn-ghost" data-nav>TRAINING 2.0</button>
+        <div id="ps-menu" class="ps-menu" aria-label="Menu utama vertikal">
+          <button id="ps-up" class="ps-arrow ps-up" type="button" aria-label="Geser ke atas">&#9650;</button>
+          <div class="ps-viewport">
+            <div class="ps-focus-rail" aria-hidden="true"></div>
+            <div id="ps-wheel" class="ps-wheel">
+              <button id="btn-start" class="ps-item" data-accent="#00f0ff" data-desc="Duel Best of 3 melawan AI (Mudah / Sedang / Susah)">1P VS AI</button>
+              <button id="btn-pvp" class="ps-item" data-accent="#ff2bd6" data-desc="Duel 2 pemain lokal di 1 keyboard atau 2 gamepad">2P LOCAL (PVP)</button>
+              <button id="btn-arcade" class="ps-item" data-accent="#ffe14a" data-desc="Taklukkan 4 stage berurutan &amp; Final Boss demi Ending unik">ARCADE MODE</button>
+              <button id="btn-arcade-resume" class="ps-item" data-accent="#ffae00" data-desc="Lanjutkan progres perjalanan Arcade tersimpan" hidden>LANJUT ARCADE</button>
+              <button id="btn-survival" class="ps-item" data-accent="#39ff88" data-desc="Bertarung beruntun dengan HP carry-over &amp; kejar Win Streak">SURVIVAL MODE</button>
+              <button id="btn-boss" class="ps-item" data-accent="#ff3b4a" data-desc="Tantang Boss 2-Fase OMEGA CORE dengan pola serangan terbaca">BOSS BATTLE</button>
+              <button id="btn-tournament" class="ps-item" data-accent="#ff9f1c" data-desc="Turnamen lokal Bracket 4 atau 8 peserta (Pemain &amp; AI)">TOURNAMENT</button>
+              <button id="btn-trials" class="ps-item" data-accent="#ffd166" data-desc="40 Combo Trials (Beginner sampai Master) dengan verifikasi hit nyata">COMBO TRIALS</button>
+              <button id="btn-daily" class="ps-item" data-accent="#38f9d7" data-desc="3 Tantangan Harian sesuai tanggal lokal &amp; progres tersimpan">DAILY CHALLENGE</button>
+              <button id="btn-replays" class="ps-item" data-accent="#64dfdf" data-desc="Putar ulang rekaman pertandingan dengan Pause, Frame Step &amp; Speed">REPLAY MATCH</button>
+              <button id="btn-training" class="ps-item" data-accent="#6aa8ff" data-desc="Latihan kombo, Frame Data, Input History, Dummy &amp; Finisher">TRAINING 2.0</button>
+              <button id="btn-achievements" class="ps-item" data-accent="#c77dff" data-desc="Lihat 12 pencapaian kosmetik &amp; statistik karier lokal">ACHIEVEMENTS</button>
+              <button id="btn-controls" class="ps-item" data-accent="#e6e8ff" data-desc="Panduan tombol, Remap P1/P2, Gamepad &amp; opsi mobile">KONTROL &amp; OPSI</button>
+            </div>
+          </div>
+          <button id="ps-down" class="ps-arrow ps-down" type="button" aria-label="Geser ke bawah">&#9660;</button>
+          <p id="ps-desc" class="ps-desc">Duel Best of 3 melawan AI (Mudah / Sedang / Susah)</p>
         </div>
-        <div class="title-sub-btns">
-          <button id="btn-arcade-resume" class="btn btn-arcade" data-nav hidden>LANJUT ARCADE</button>
-          <button id="btn-achievements" class="btn btn-ghost" data-nav>ACHIEVEMENTS</button>
-          <button id="btn-controls" class="btn btn-ghost" data-nav>KONTROL &amp; OPSI</button>
-        </div>
-        <p class="hint">1P/2P Keyboard &amp; Gamepad &nbsp;|&nbsp; HP/tablet: tombol sentuh otomatis</p>
+        <p class="hint">&uarr;/&darr; atau Scroll/Geser: pilih mode &nbsp;|&nbsp; Enter/Klik: mulai</p>
       </div>
 
       <!-- Modal Kontrol, Remapping P1/P2, Gamepad & Opsi Mobile -->
@@ -63,8 +74,10 @@
               <tr><td><kbd>I</kbd> / <kbd>NUM5</kbd> (<kbd>;</kbd>)</td><td>Unblockable unik (atau tekan Tinju+Tendang)</td></tr>
               <tr><td><kbd>O</kbd> / <kbd>NUM6</kbd> (<kbd>'</kbd>)</td><td>Grab / Banting (P1 juga <kbd>G</kbd>)</td></tr>
               <tr><td><kbd>T</kbd> / <kbd>NUM0</kbd> (<kbd>]</kbd>)</td><td><b>Character Mode</b> saat Mode Meter 100%</td></tr>
+              <tr><td><kbd>B</kbd> (atau <kbd>U+I</kbd>) / <kbd>NUM-</kbd> (<kbd>\</kbd>)</td><td><b>Burst Escape</b> — hentikan kombo lawan (butuh 70 energi)</td></tr>
               <tr><td><kbd>L</kbd> / <kbd>NUM3</kbd> (<kbd>[</kbd>)</td><td>Jurus Spesial + <b>Super Freeze</b> (energi 100%)</td></tr>
-              <tr><td>Tahan <b>mundur</b></td><td>Tangkis (tekan tepat sebelum kena = <b>Perfect Parry</b> 0 dmg)</td></tr>
+              <tr><td>Tahan <b>mundur</b> / <kbd>Shift</kbd> saat Block</td><td>Tangkis / <b>Perfect Parry</b> (0 dmg) / <b>Push Block</b> (25 energi)</td></tr>
+              <tr><td>Tahan <kbd>S</kbd> saat Knockdown</td><td><b>Delayed Wake-Up</b> (tunda bangun hingga 24 frame)</td></tr>
               <tr><td><kbd>F</kbd> <kbd>H</kbd> <kbd>M</kbd> <kbd>P</kbd></td><td>Layar penuh / Debug hitbox / Mute / Pause</td></tr>
             </table>
           </div>
@@ -101,7 +114,7 @@
                 <span>Status Gamepad (2P)</span>
                 <span id="gamepad-status" class="opt-status">Mencari controller...</span>
               </div>
-              <p class="opt-note">Gamepad Standard: D-Pad/Stick gerak, X=Tinju, A=Tendang, Y=Khas, B=Spesial, LB=Dash, RB=Unblock, LT=Grab, RT=Mode, Start=Pause.</p>
+              <p class="opt-note">Gamepad Standard: D-Pad/Stick gerak, X=Tinju, A=Tendang, Y=Khas, B=Spesial, LB=Dash, RB=Unblock, LT=Grab, RT=Mode, Select=Burst, Start=Pause.</p>
             </div>
           </div>
 
@@ -124,6 +137,84 @@
           </div>
         </div>
       </div>
+
+      <!-- Modal Daily Challenge (FASE 11) -->
+      <div id="daily-modal" class="modal" hidden>
+        <div class="modal-card modal-wide">
+          <h3>DAILY CHALLENGE</h3>
+          <p id="daily-date" class="opt-note"></p>
+          <div id="daily-list" class="daily-list"></div>
+          <div class="modal-foot">
+            <button id="btn-daily-close" class="btn btn-primary">TUTUP</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Modal Pustaka Replay Match (FASE 8 + Ekspor/Impor JSON) -->
+      <div id="replay-modal" class="modal" hidden>
+        <div class="modal-card modal-wide">
+          <h3>REPLAY MATCH LIBRARY</h3>
+          <p class="opt-note">Rekaman input deterministik hemat memori. Putar ulang dengan kontrol Pause, Frame Step &amp; Speed, atau ekspor/impor file JSON.</p>
+          <div id="replay-list" class="replay-list"></div>
+          <p id="replay-msg" class="remap-msg"></p>
+          <input id="replay-file-input" type="file" accept=".json,application/json" hidden>
+          <div class="modal-foot">
+            <button id="btn-replay-import" class="btn btn-ghost">IMPOR JSON</button>
+            <button id="btn-replay-close" class="btn btn-primary">TUTUP</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ 3B. LOCAL TOURNAMENT MODE (FASE 10) ============ -->
+    <section id="screen-tournament" class="screen" aria-label="Local Tournament">
+      <header class="screen-head">
+        <button id="tourn-back" class="btn btn-ghost" data-nav>&lsaquo; MENU</button>
+        <h2 id="tourn-title">LOCAL TOURNAMENT</h2>
+        <span id="tourn-step" class="step">SETUP</span>
+      </header>
+      <div class="tourn-body">
+        <div id="tourn-setup" class="panel tourn-setup">
+          <div class="opt-row">
+            <span>JUMLAH PESERTA</span>
+            <div class="opt-btns">
+              <button type="button" class="tool tourn-size on" data-size="4">4 PESERTA</button>
+              <button type="button" class="tool tourn-size" data-size="8">8 PESERTA</button>
+            </div>
+          </div>
+          <div class="opt-row">
+            <span>PEMAIN MANUSIA (LOKAL)</span>
+            <div class="opt-btns">
+              <button type="button" class="tool tourn-humans on" data-humans="1">1P + AI</button>
+              <button type="button" class="tool tourn-humans" data-humans="2">2P + AI</button>
+              <button type="button" class="tool tourn-humans" data-humans="4">4P LOKAL</button>
+            </div>
+          </div>
+          <div class="opt-row">
+            <span>KESULITAN AI</span>
+            <div class="opt-btns">
+              <button type="button" class="tool tourn-diff" data-diff="easy">MUDAH</button>
+              <button type="button" class="tool tourn-diff on" data-diff="normal">SEDANG</button>
+              <button type="button" class="tool tourn-diff" data-diff="hard">SUSAH</button>
+            </div>
+          </div>
+          <div id="tourn-picks" class="tourn-picks"></div>
+          <div class="modal-foot">
+            <button id="btn-tourn-create" class="btn btn-primary btn-big">BUAT BRACKET</button>
+          </div>
+        </div>
+
+        <div id="tourn-bracket-wrap" class="tourn-bracket-wrap" hidden>
+          <div id="tourn-champ" class="tourn-champ" hidden></div>
+          <div id="tourn-bracket" class="tourn-bracket"></div>
+        </div>
+      </div>
+      <footer id="tourn-foot" class="screen-foot" hidden>
+        <div id="tourn-next-info" class="matchup"></div>
+        <button id="btn-tourn-sim" class="btn btn-ghost" hidden>SIMULASI AI</button>
+        <button id="btn-tourn-play" class="btn btn-primary btn-big">MULAI LAGA</button>
+        <button id="btn-tourn-new" class="btn btn-ghost" hidden>TURNAMEN BARU</button>
+      </footer>
     </section>
 
     <!-- ============ 2. PILIH KARAKTER ============ -->
@@ -151,7 +242,16 @@
         <span class="step">3/3</span>
       </header>
       <div class="arena-body">
-        <div id="arena-grid" class="arena-grid"></div>
+        <div class="arena-col">
+          <div id="arena-filters" class="arena-filters">
+            <button type="button" class="af-btn on" data-mood="ALL">SEMUA (10)</button>
+            <button type="button" class="af-btn" data-mood="TERANG">TERANG (2)</button>
+            <button type="button" class="af-btn" data-mood="SENJA">SENJA (2)</button>
+            <button type="button" class="af-btn" data-mood="SPESIAL">SPESIAL (2)</button>
+            <button type="button" class="af-btn" data-mood="MALAM">MALAM (4)</button>
+          </div>
+          <div id="arena-grid" class="arena-grid"></div>
+        </div>
         <div id="diff-panel" class="panel diff-panel">
           <h3>TINGKAT KESULITAN AI</h3>
           <div id="diff-group" class="diff-group" role="radiogroup"></div>
@@ -186,6 +286,22 @@
           <button id="tr-rst" class="tool" title="Reset catatan damage">RST DMG</button>
         </div>
 
+        <!-- Panel Cepat Combo Trials (FASE 7) -->
+        <div id="trial-tools" class="training-drawer" hidden>
+          <button id="trl-prev" class="tool" title="Trial sebelumnya">&lsaquo; PREV</button>
+          <span id="trl-info" class="tool on">TRIAL 1/10</span>
+          <button id="trl-next" class="tool" title="Trial berikutnya">NEXT &rsaquo;</button>
+          <button id="trl-reset" class="tool" title="Reset posisi & HP">RST POS</button>
+        </div>
+
+        <!-- Panel Kontrol Pemutar Replay Match (FASE 8) -->
+        <div id="replay-tools" class="training-drawer" hidden>
+          <button id="rep-pause" class="tool" title="Pause / Resume Replay">PAUSE</button>
+          <button id="rep-step" class="tool" title="Maju tepat 1 frame">STEP +1F</button>
+          <button id="rep-speed" class="tool" title="Ubah kecepatan / Slow Motion">SPD:1X</button>
+          <button id="rep-restart" class="tool" title="Putar ulang dari awal">RESTART</button>
+        </div>
+
         <div class="match-tools">
           <button id="btn-tr-toggle" class="tool" title="Panel pengaturan Training 2.0" hidden>TRAINING</button>
           <button id="btn-full" class="tool" title="Layar penuh (F)">FULL</button>
@@ -206,14 +322,15 @@
           <span class="dp dp-down" data-dir="down">&#9660;</span>
         </div>
         <div class="actions">
-          <button class="act act-dash" data-act="dash">DASH</button>
           <button class="act act-punch" data-act="punch">PUNCH</button>
           <button class="act act-kick" data-act="kick">KICK</button>
-          <button class="act act-grab" data-act="grab">GRAB</button>
           <button class="act act-style" data-act="style">STYLE</button>
           <button class="act act-unblock" data-act="unblock">UNBLK</button>
-          <button class="act act-mode" data-act="mode">MODE</button>
           <button class="act act-special" data-act="special">SPEC</button>
+          <button class="act act-dash" data-act="dash">DASH</button>
+          <button class="act act-grab" data-act="grab">GRAB</button>
+          <button class="act act-mode" data-act="mode">MODE</button>
+          <button class="act act-burst" data-act="burst">BRST</button>
         </div>
       </div>
     </section>
@@ -236,6 +353,8 @@
           <button id="btn-next-stage" class="btn btn-primary" data-nav hidden>LANJUT</button>
           <button id="btn-continue" class="btn btn-arcade" data-nav hidden>CONTINUE</button>
           <button id="btn-rematch" class="btn btn-primary" data-nav>TANDING ULANG</button>
+          <button id="btn-save-replay" class="btn btn-ghost" data-nav hidden>SIMPAN REPLAY</button>
+          <button id="btn-watch-replay" class="btn btn-ghost" data-nav hidden>PUTAR REPLAY</button>
           <button id="btn-change" class="btn btn-ghost" data-nav>GANTI KARAKTER</button>
           <button id="btn-menu" class="btn btn-ghost" data-nav>MENU UTAMA</button>
         </div>

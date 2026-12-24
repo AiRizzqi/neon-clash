@@ -610,7 +610,7 @@ export class VFX {
    *   storm + 'land'      : percikan air hujan saat mendarat
    */
   arenaImpactFx(arenaId, kind, x, y, dir = 1) {
-    if (arenaId === 'dojo' && kind === 'heavy') {
+    if ((arenaId === 'dojo' || arenaId === 'cherry_plaza') && kind === 'heavy') {
       const n = this.scaleCount(16);
       for (let i = 0; i < n; i++) {
         const a = -Math.PI + Math.random() * Math.PI;
@@ -622,7 +622,41 @@ export class VFX {
           size: i % 3 === 0 ? 3 : 2, color: i % 2 ? '#ffb3dc' : '#ff7ec0', glow: true,
         });
       }
-    } else if ((arenaId === 'neon' && kind === 'splash') || (arenaId === 'storm' && kind === 'land')) {
+    } else if (arenaId === 'sky_citadel' && kind === 'heavy') {
+      const n = this.scaleCount(14);
+      for (let i = 0; i < n; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const sp = 1.0 + Math.random() * 2.4;
+        this.particle({
+          x, y: y - 18, vx: Math.cos(a) * sp + dir * 0.5, vy: Math.sin(a) * sp - 0.6,
+          g: -0.01, drag: 0.96, life: 20 + Math.random() * 18,
+          size: i % 3 === 0 ? 3 : 2, color: i % 2 ? '#fff4a8' : '#ffffff', glow: true,
+        });
+      }
+    } else if (arenaId === 'cyber_grid' && kind === 'heavy') {
+      const n = this.scaleCount(14);
+      for (let i = 0; i < n; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const sp = 1.4 + Math.random() * 3.0;
+        this.particle({
+          x, y: y - 16, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
+          g: 0, drag: 0.93, life: 16 + Math.random() * 12,
+          size: 3, color: i % 2 ? '#00f0ff' : '#ff2bd6', glow: true,
+        });
+      }
+    } else if (arenaId === 'glacier_aurora' && (kind === 'heavy' || kind === 'knockdown')) {
+      const n = this.scaleCount(16);
+      for (let i = 0; i < n; i++) {
+        const a = -Math.PI + Math.random() * Math.PI;
+        const sp = 1.2 + Math.random() * 2.8;
+        this.particle({
+          x: x + (Math.random() - 0.5) * 18, y: y - 8,
+          vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 0.8,
+          g: 0.1, drag: 0.96, life: 18 + Math.random() * 14,
+          size: i % 2 ? 2 : 1, color: i % 3 === 0 ? '#ffffff' : (i % 2 ? '#8ceaff' : '#39ffb8'), glow: true,
+        });
+      }
+    } else if ((arenaId === 'neon' && kind === 'splash') || ((arenaId === 'storm' || arenaId === 'sunset_pier') && (kind === 'land' || kind === 'splash'))) {
       const n = this.scaleCount(kind === 'splash' ? 10 : 8);
       for (let i = 0; i < n; i++) {
         this.particle({
@@ -630,21 +664,96 @@ export class VFX {
           vx: (Math.random() - 0.5) * 2.2 - dir * 0.8, vy: -(1.2 + Math.random() * 1.8),
           g: 0.14, drag: 0.95, life: 12 + Math.random() * 8,
           size: i % 3 === 0 ? 2 : 1,
-          color: arenaId === 'neon' ? (i % 2 ? '#2bd0ff' : '#ff8ce8') : '#b8d0ff',
-          glow: arenaId === 'neon',
+          color: arenaId === 'neon' ? (i % 2 ? '#2bd0ff' : '#ff8ce8') : (arenaId === 'sunset_pier' ? '#ffd26a' : '#b8d0ff'),
+          glow: arenaId === 'neon' || arenaId === 'sunset_pier',
         });
       }
-    } else if (arenaId === 'magma' && kind === 'knockdown') {
-      const n = this.scaleCount(18);
+    } else if ((arenaId === 'magma' || arenaId === 'canyon_bridge') && (kind === 'knockdown' || kind === 'heavy')) {
+      const n = this.scaleCount(16);
       for (let i = 0; i < n; i++) {
         this.particle({
           x: x + (Math.random() - 0.5) * 24, y: y - 2,
-          vx: (Math.random() - 0.5) * 2.2, vy: -(1.0 + Math.random() * 2.8),
-          g: -0.02, drag: 0.97, life: 22 + Math.random() * 22,
-          size: i % 3 === 0 ? 2 : 1, color: i % 2 ? '#ffd24a' : '#ff6a00', glow: true,
+          vx: (Math.random() - 0.5) * 2.2, vy: -(1.0 + Math.random() * 2.6),
+          g: arenaId === 'magma' ? -0.02 : 0.04, drag: 0.97, life: 22 + Math.random() * 20,
+          size: i % 3 === 0 ? 2 : 1, color: i % 2 ? '#ffd24a' : '#ff7043', glow: true,
         });
       }
     }
+  }
+
+  /** FASE 1: Percikan energi gabungan kedua karakter saat CLASH! */
+  clash(x, y, col1 = '#00f0ff', col2 = '#ff2bd6') {
+    const n = this.scaleCount(28);
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = 2.0 + Math.random() * 4.8;
+      this.particle({
+        x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, g: 0.04, drag: 0.94,
+        life: 16 + Math.random() * 14, size: i % 3 === 0 ? 3 : 2,
+        color: i % 3 === 0 ? '#ffffff' : (i % 2 ? col1 : col2), glow: true,
+      });
+    }
+    this.slash(x, y, 1, { r: 34, from: -110, to: 80, w: 6, color: col1, life: 12 });
+    this.slash(x, y, -1, { r: 34, from: -110, to: 80, w: 6, color: col2, life: 12 });
+    this.ring(x, y, '#ffffff', 4, 42, 14);
+    this.ring(x, y, col1, 3, 28, 12);
+    this.popup(x, y - 28, 'CLASH!', '#ffffff', 46);
+  }
+
+  /** FASE 2: Efek Wall Splat / Wall Bounce di dinding arena. */
+  wallImpact(x, y, dir, color = '#ffe14a', bounce = false) {
+    const n = this.scaleCount(bounce ? 24 : 18);
+    for (let i = 0; i < n; i++) {
+      const a = (Math.random() - 0.5) * 2.4 + (dir > 0 ? Math.PI : 0);
+      const sp = 1.6 + Math.random() * 4.0;
+      this.particle({
+        x, y: y + (Math.random() - 0.5) * 18, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 0.6,
+        g: 0.1, drag: 0.95, life: 16 + Math.random() * 14, size: i % 3 === 0 ? 3 : 2,
+        color: i % 3 === 0 ? '#ffffff' : color, glow: true,
+      });
+    }
+    this.ring(x, y, color, 4, bounce ? 44 : 30, bounce ? 15 : 12);
+    this.popup(x - dir * 24, y - 26, bounce ? 'WALL BOUNCE!' : 'WALL SPLAT!', color, 46);
+  }
+
+  /** FASE 3: Ledakan energi Combo Breaker (BURST ESCAPE). */
+  burstEscape(x, y, color = '#00f0ff') {
+    const n = this.scaleCount(38);
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2;
+      const sp = 2.4 + Math.random() * 4.2;
+      this.particle({
+        x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, drag: 0.94,
+        life: 18 + Math.random() * 14, size: i % 3 === 0 ? 3 : 2,
+        color: i % 4 === 0 ? '#ffffff' : color, glow: true,
+      });
+    }
+    this.ring(x, y, color, 6, 72, 18);
+    this.ring(x, y, '#ffffff', 4, 46, 13);
+    this.popup(x, y - 34, 'BURST ESCAPE!', color, 50);
+  }
+
+  /** FASE 4: Gelombang dorong defensif (PUSH BLOCK). */
+  pushBlock(x, y, dir) {
+    const n = this.scaleCount(16);
+    for (let i = 0; i < n; i++) {
+      const a = (Math.random() - 0.5) * 1.4 + (dir > 0 ? 0 : Math.PI);
+      const sp = 2.2 + Math.random() * 3.4;
+      this.particle({
+        x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, drag: 0.93,
+        life: 12 + Math.random() * 8, size: 2,
+        color: i % 2 ? '#ffffff' : '#6ad8ff', glow: true,
+      });
+    }
+    this.ring(x, y, '#6ad8ff', 4, 34, 11);
+    this.popup(x, y - 26, 'PUSH BLOCK!', '#6ad8ff', 38);
+  }
+
+  /** FASE 9: Transisi fase Boss Battle. */
+  bossPhase(x, y, color = '#ff2bd6') {
+    this.explosion(x, y, color, 48);
+    this.ring(x, y, '#ff3b30', 8, 86, 24);
+    this.popup(x, y - 38, 'PHASE 2: OVERDRIVE!', '#ff3b30', 70);
   }
 
   /** Teks popup mengambang di atas karakter (mis. GUARD BREAK!, THROW BREAK!). */

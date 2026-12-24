@@ -145,7 +145,9 @@ export const DIFFICULTY = {
   },
 };
 
-const rand = (a = 0, b = 1) => a + Math.random() * (b - a);
+let activeRng = null;
+const rngNext = () => (activeRng ? activeRng.next() : Math['random']());
+const rand = (a = 0, b = 1) => a + rngNext() * (b - a);
 
 /** Tombol yang perlu ditekan untuk tiap jurus (+ apakah S ditahan). */
 const MOVE_BUTTON = {
@@ -160,13 +162,23 @@ export class AIController {
   /**
    * @param me      Fighter yang dikendalikan AI
    * @param enemy   Fighter lawan (pemain)
-   * @param level   'easy' | 'normal' | 'hard'
+   * @param level   'easy' | 'normal' | 'hard' | 'boss'
+   * @param rng     opsional SeededRNG agar replay 100% deterministik
    */
-  constructor(me, enemy, level) {
+  constructor(me, enemy, level, rng = null) {
     this.me = me;
     this.en = enemy;
     this.cfg = DIFFICULTY[level] || DIFFICULTY.normal;
+    this.rng = rng;
     this.reset();
+  }
+
+  rnd() {
+    return this.rng ? this.rng.next() : rngNext();
+  }
+
+  randRange(a = 0, b = 1) {
+    return a + this.rnd() * (b - a);
   }
 
   reset() {
@@ -197,11 +209,21 @@ export class AIController {
     this.reversalChecked = false;      // 1x cek Unique Defense Reversal per jendela
   }
 
-  /** Menghasilkan input untuk 1 frame logika. */
+  /** Menghasilkan input untuk 1 frame logika (deterministik saat memakai SeededRNG). */
   update(world) {
+    const prevRng = activeRng;
+    activeRng = this.rng;
+    try {
+      return this._updateImpl(world);
+    } finally {
+      activeRng = prevRng;
+    }
+  }
+
+  _updateImpl(world) {
     const me = this.me, en = this.en, cfg = this.cfg;
     this.frame++;
-    const inp = { left: false, right: false, down: false, jump: false, dash: false, punch: false, kick: false, style: false, unblock: false, grab: false, special: false, mode: false };
+    const inp = { left: false, right: false, down: false, jump: false, dash: false, punch: false, kick: false, style: false, unblock: false, grab: false, special: false, mode: false, burst: false };
     const dx = en.x - me.x;
     const dist = Math.abs(dx);
     const toward = dx >= 0 ? 1 : -1;
@@ -215,7 +237,7 @@ export class AIController {
     /* ---------- 0a. Reaksi Throw Break saat tertangkap Grab ---------- */
     if (me.state === STATE.THROW_BREAK_WINDOW) {
       if (this.throwBreakDelay < 0) {
-        this.throwBreakTry = Math.random() < cfg.throwBreak;
+        this.throwBreakTry = rngNext() < cfg.throwBreak;
         this.throwBreakDelay = cfg.reaction <= 1 ? Math.floor(rand(3, 7)) : Math.floor(rand(4, 10));
       }
       if (this.throwBreakTry) {
@@ -241,11 +263,11 @@ export class AIController {
         const cornered = nearLeft || nearRight;
         // Saat terpojok di sudut, peluang Tech Roll meningkat agar bisa keluar dari tekanan
         const chance = cornered ? Math.min(0.86, cfg.techRoll * 1.45) : cfg.techRoll;
-        if (Math.random() < chance) {
+        if (rngNext() < chance) {
           // Arah ideal: keluar dari sudut (melewati lawan) atau acak di tengah arena
-          let rollDir = nearLeft ? 1 : (nearRight ? -1 : (Math.random() < 0.6 ? toward : -toward));
+          let rollDir = nearLeft ? 1 : (nearRight ? -1 : (rngNext() < 0.6 ? toward : -toward));
           // Pada level Susah (dan lainnya), sesekali memilih arah kurang sempurna agar tetap manusiawi
-          if (Math.random() < 0.25) rollDir = -rollDir;
+          if (rngNext() < 0.25) rollDir = -rollDir;
           hold(rollDir);
           inp.dash = true;
           return inp;
@@ -256,9 +278,24 @@ export class AIController {
       this.techRollDecided = false;
     }
 
+    /* ---------- 0a3. Burst Escape & Push Block defensif AI (terukur & adil) ---------- */
+    if ((me.state === STATE.HITSTUN || me.state === STATE.AIR_JUGGLE || me.state === STATE.WALL_SPLAT) &&
+        me.comboTaken >= 3 && me.energy >= BALANCE.burstCost && me.burstCd <= 0) {
+      if (this.rnd() < (cfg.aggro >= 0.6 ? 0.08 : 0.02)) {
+        inp.burst = true;
+        return inp;
+      }
+    }
+    if (me.state === STATE.BLOCKSTUN && me.energy >= BALANCE.pushBlockCost && me.pushBlockCd <= 0 && dist < 56) {
+      if (this.rnd() < (cfg.block * 0.06)) {
+        inp.dash = true;
+        return inp;
+      }
+    }
+
     /* ---------- 0b. Kaze Phantom Feint (tipuan batal Unblockable di level Susah) ---------- */
     if (me.id === 'kaze' && me.isAttacking() && me.moveKey === 'unblock' && me.phase() === 'startup' && me.atkFrame === 6) {
-      if (cfg.aggro >= 0.6 && (en.state === STATE.DASH || !en.onGround || (en.isAttacking() && dist < 54)) && Math.random() < 0.25) {
+      if (cfg.aggro >= 0.6 && (en.state === STATE.DASH || !en.onGround || (en.isAttacking() && dist < 54)) && rngNext() < 0.25) {
         inp.dash = true;
         return inp;
       }
@@ -273,7 +310,7 @@ export class AIController {
     if (me.isAttacking() && me.moveKey !== 'special' && me.moveKey !== 'grab' && me.onGround && me.hitConnected && energyFull) {
       if (!this.specialCancelChecked) {
         this.specialCancelChecked = true;
-        if (dist <= me.data.ai.specialMax && Math.random() < cfg.specialCancel) {
+        if (dist <= me.data.ai.specialMax && rngNext() < cfg.specialCancel) {
           inp.special = true;
           return inp;
         }
@@ -287,7 +324,7 @@ export class AIController {
       if (free && !this.reversalChecked) {
         this.reversalChecked = true;
         const revMove = me.modeCfg?.reversalMove;
-        if (revMove && dist <= reachOf(revMove) + 12 && Math.random() < cfg.reversalUse) {
+        if (revMove && dist <= reachOf(revMove) + 12 && rngNext() < cfg.reversalUse) {
           if (me.id === 'sora') inp.kick = true;
           else if (me.id === 'titan') inp.style = true;
           else inp.punch = true;
@@ -304,7 +341,7 @@ export class AIController {
       this.modeCheckCd = 45;
       const safeToActivate = !en.isAttacking() && (dist > 34 || en.state === STATE.KNOCKDOWN || en.state === STATE.HITSTUN);
       const strategic = cfg.modeUse >= 0.7 ? (safeToActivate && dist < 195) : (cfg.modeUse >= 0.4 ? (safeToActivate && dist < 210) : true);
-      if (strategic && Math.random() < cfg.modeUse) {
+      if (strategic && rngNext() < cfg.modeUse) {
         inp.mode = true;
         return inp;
       }
@@ -312,12 +349,12 @@ export class AIController {
 
     /* ---------- 0g. Sora Flow State: Air Dash tambahan (1x per lompatan) & Kick Air-Cancel ---------- */
     if (me.id === 'sora' && me.modeActive) {
-      if (me.state === STATE.JUMP && !me.airDashUsed && dist > 48 && dist < 120 && Math.random() < cfg.dash * 0.2) {
+      if (me.state === STATE.JUMP && !me.airDashUsed && dist > 48 && dist < 120 && rngNext() < cfg.dash * 0.2) {
         hold(toward);
         inp.dash = true;
         return inp;
       }
-      if (me.isAttacking() && me.hitConnected && (me.moveKey === 'sKick' || me.moveKey === 'style') && me.onGround && Math.random() < cfg.comboChance * 0.35) {
+      if (me.isAttacking() && me.hitConnected && (me.moveKey === 'sKick' || me.moveKey === 'style') && me.onGround && rngNext() < cfg.comboChance * 0.35) {
         this.airPlan = true;
         inp.jump = true;
         hold(toward);
@@ -412,11 +449,11 @@ export class AIController {
     if (free && en.state === STATE.GUARD_BREAK && this.comboCd <= 0) {
       // Pemain pecah tangkisan -> hukum sesuai tingkat kesulitan
       this.comboCd = 16;
-      if (Math.random() < Math.max(0.35, cfg.comboChance + 0.25)) {
-        if (energyFull && dist <= me.data.ai.specialMax && Math.random() < cfg.special) { inp.special = true; return inp; }
+      if (rngNext() < Math.max(0.35, cfg.comboChance + 0.25)) {
+        if (energyFull && dist <= me.data.ai.specialMax && rngNext() < cfg.special) { inp.special = true; return inp; }
         if (dist <= reachOf(mv.style)) { inp.style = true; return inp; }
         if (dist <= reachOf(mv.sKick)) { inp.kick = true; return inp; }
-        if (me.dashCd <= 0 && dist > 35 && Math.random() < cfg.dash) { hold(toward); inp.dash = true; return inp; }
+        if (me.dashCd <= 0 && dist > 35 && rngNext() < cfg.dash) { hold(toward); inp.dash = true; return inp; }
         hold(toward);
         return inp;
       }
@@ -425,10 +462,10 @@ export class AIController {
     if (free && en.state === STATE.AIR_JUGGLE && this.comboCd <= 0) {
       // Lawan sedang melayang (AIR_JUGGLE) -> sambung air combo bila jarak & tinggi pas
       this.comboCd = 14;
-      if (Math.random() < cfg.comboChance + 0.15) {
+      if (rngNext() < cfg.comboChance + 0.15) {
         const heightAbove = en.y < 185;
-        if (energyFull && dist <= me.data.ai.specialMax && Math.random() < cfg.specialCancel) { inp.special = true; return inp; }
-        if (heightAbove && dist < 85 && Math.random() < 0.65) {
+        if (energyFull && dist <= me.data.ai.specialMax && rngNext() < cfg.specialCancel) { inp.special = true; return inp; }
+        if (heightAbove && dist < 85 && rngNext() < 0.65) {
           // Lompat mengejar korban di udara untuk Air Punch / Air Kick
           this.airPlan = true;
           inp.jump = true;
@@ -446,29 +483,29 @@ export class AIController {
     if (free && en.state === STATE.HITSTUN && en.stun >= 4 && this.comboCd <= 0) {
       // Roll kombo dibatasi cooldown agar peluang comboChance akurat (tidak di-roll 60x/detik)
       this.comboCd = 14;
-      if (Math.random() < cfg.comboChance) {
-        if (energyFull && dist <= me.data.ai.specialMax && Math.random() < cfg.specialCancel) { inp.special = true; return inp; }
+      if (rngNext() < cfg.comboChance) {
+        if (energyFull && dist <= me.data.ai.specialMax && rngNext() < cfg.specialCancel) { inp.special = true; return inp; }
         if (dist <= reachOf(mv.style) && en.stun >= mv.style.startupFrames - 1) { inp.style = true; return inp; }
-        if (dist <= reachOf(mv.cKick) && en.stun >= mv.cKick.startupFrames && Math.random() < cfg.crouchMix) { inp.down = true; inp.kick = true; return inp; }
+        if (dist <= reachOf(mv.cKick) && en.stun >= mv.cKick.startupFrames && rngNext() < cfg.crouchMix) { inp.down = true; inp.kick = true; return inp; }
         if (dist <= reachOf(mv.sKick) && en.stun >= mv.sKick.startupFrames) { inp.kick = true; return inp; }
         if (dist <= reachOf(mv.sPunch)) { inp.punch = true; return inp; }
-        if (me.dashCd <= 0 && dist < 95 && Math.random() < cfg.dash) { hold(toward); inp.dash = true; return inp; }
+        if (me.dashCd <= 0 && dist < 95 && rngNext() < cfg.dash) { hold(toward); inp.dash = true; return inp; }
       }
     }
 
     /* ---------- 3b. MENGHUKUM SERANGAN MELESET (whiff punish) ---------- */
     if (cfg.punish && this.punishCd <= 0 && free && en.isAttacking() && en.phase() === 'recovery' && !en.hitConnected) {
       this.punishCd = 20;
-      if (Math.random() < (cfg.punishChance ?? 0.5)) {
+      if (rngNext() < (cfg.punishChance ?? 0.5)) {
         const recLeft = en.framesLeft();
-        if (energyFull && dist >= me.data.ai.specialMin && dist <= me.data.ai.specialMax && recLeft >= mv.special.startupFrames - 2 && Math.random() < cfg.special) {
+        if (energyFull && dist >= me.data.ai.specialMin && dist <= me.data.ai.specialMax && recLeft >= mv.special.startupFrames - 2 && rngNext() < cfg.special) {
           inp.special = true;
           return inp;
         }
         if (dist <= reachOf(mv.style) && recLeft >= mv.style.startupFrames - 2) { inp.style = true; return inp; }
         if (dist <= reachOf(mv.sKick) && recLeft >= mv.sKick.startupFrames - 1) { inp.kick = true; return inp; }
         if (dist <= reachOf(mv.sPunch)) { inp.punch = true; return inp; }
-        if (me.dashCd <= 0 && dist < 130 && recLeft >= 10 && Math.random() < cfg.dash) { hold(toward); inp.dash = true; return inp; }
+        if (me.dashCd <= 0 && dist < 130 && recLeft >= 10 && rngNext() < cfg.dash) { hold(toward); inp.dash = true; return inp; }
       }
     }
 
@@ -524,32 +561,32 @@ export class AIController {
 
     // --- Melawan charge Unblockable: kenali animasi charge tanpa baca input mentah ---
     if (threat.type === 'unblock') {
-      if (Math.random() < cfg.antiUnblock) {
+      if (rngNext() < cfg.antiUnblock) {
         // Lawan Sora Crescent Sweep (lowOnly): prioritaskan lompat
-        if (threat.move.lowOnly) return Math.random() < 0.75 ? 'jump' : (me.dashCd <= 0 ? 'dashback' : 'jump');
+        if (threat.move.lowOnly) return rngNext() < 0.75 ? 'jump' : (me.dashCd <= 0 ? 'dashback' : 'jump');
         // Jangan sela pakai pukulan ringan bila Titan-X sudah masuk fase Super Armor
         const armored = threat.move.armorStart && en.atkFrame >= threat.move.armorStart - 4;
         const p = me.data.moves.sPunch;
         const chargeLeft = threat.move.startupFrames - en.atkFrame;
         const canReach = dist <= p.attackRange + en.data.body.width / 2 - 1;
         if (!armored && canReach && chargeLeft > p.startupFrames + 1) return 'interrupt';
-        return me.dashCd <= 0 && Math.random() < 0.7 ? 'dashback' : 'jump';
+        return me.dashCd <= 0 && rngNext() < 0.7 ? 'dashback' : 'jump';
       }
       return 'block'; // salah baca -> tangkisan akan hancur (Guard Break)
     }
-    if (threat.type === 'proj' && Math.random() < cfg.antiProj) return Math.random() < 0.65 ? 'jump' : 'block';
-    if (threat.type === 'melee' && cfg.dash > 0.45 && Math.random() < 0.14 && me.dashCd <= 0) return 'dashback';
-    if (Math.random() >= cfg.block) return 'ignore';
+    if (threat.type === 'proj' && rngNext() < cfg.antiProj) return rngNext() < 0.65 ? 'jump' : 'block';
+    if (threat.type === 'melee' && cfg.dash > 0.45 && rngNext() < 0.14 && me.dashCd <= 0) return 'dashback';
+    if (rngNext() >= cfg.block) return 'ignore';
 
     // Posisi tangkis: bawah -> jongkok, udara -> berdiri
     const m = threat.move || {};
-    const correct = Math.random() < cfg.lowRead;
+    const correct = rngNext() < cfg.lowRead;
     if (m.low) this.blockLow = correct;
     else if (m.overhead) this.blockLow = !correct;
-    else this.blockLow = Math.random() < 0.15;
+    else this.blockLow = rngNext() < 0.15;
 
     // Peluang mencoba Perfect Parry (hanya terhadap melee/proj, bukan Unblockable/beam, dan bisa gagal!)
-    if ((threat.type === 'melee' || threat.type === 'proj') && me.parryCd <= 0 && Math.random() < cfg.parry) {
+    if ((threat.type === 'melee' || threat.type === 'proj') && me.parryCd <= 0 && rngNext() < cfg.parry) {
       // Jitter kecil (-1..+2): kadang tepat di jendela 4 frame, kadang terlalu cepat (block biasa) atau telat (kena)
       this.parryJitter = Math.floor(rand(-1, 3));
       return 'parry';
@@ -576,18 +613,18 @@ export class AIController {
     this.planFrames = 6;
 
     // Bengong sejenak -> memberi celah (hanya pada level mudah/sedang)
-    if (cfg.gap > 0 && Math.random() < cfg.gap) { this.timer += Math.floor(rand(6, 16)); return; }
+    if (cfg.gap > 0 && rngNext() < cfg.gap) { this.timer += Math.floor(rand(6, 16)); return; }
 
     // Pemain menangkis jarak sangat dekat -> Grab untuk menembus pertahanan (Kaze tidak bisa Grab saat Phantom Stance)
     const canGrabNow = !(me.modeActive && me.modeCfg && me.modeCfg.allowGrab === false);
-    if (canGrabNow && this.blockPressure > cfg.pressureLimit * 0.65 && en.onGround && dist <= reachOf(mv.grab) + 4 && Math.random() < cfg.grabUse) {
+    if (canGrabNow && this.blockPressure > cfg.pressureLimit * 0.65 && en.onGround && dist <= reachOf(mv.grab) + 4 && rngNext() < cfg.grabUse) {
       this.press('grab');
       this.blockPressure *= 0.45;
       return;
     }
 
     // Kaze PHANTOM STANCE: sesekali pakai Phantom Step untuk menembus & bertukar sisi
-    if (me.id === 'kaze' && me.modeActive && me.dashCd <= 0 && dist > 38 && dist < 92 && Math.random() < cfg.dash * 0.55) {
+    if (me.id === 'kaze' && me.modeActive && me.dashCd <= 0 && dist > 38 && dist < 92 && rngNext() < cfg.dash * 0.55) {
       this.pending = { btn: 'dash', hold: toward };
       this.plan = 'attack';
       this.planFrames = 4;
@@ -595,9 +632,9 @@ export class AIController {
     }
 
     // Pemain terlalu lama menangkis -> hancurkan dengan Unblockable
-    if (this.blockPressure > cfg.pressureLimit && me.canUnblock() && Math.random() < cfg.unblockUse) {
+    if (this.blockPressure > cfg.pressureLimit && me.canUnblock() && rngNext() < cfg.unblockUse) {
       if (dist <= reachOf(mv.unblock) + 6) { this.press('unblock'); this.blockPressure *= 0.35; return; }
-      if (me.dashCd <= 0 && dist > reachOf(mv.unblock) + 18 && Math.random() < cfg.dash) {
+      if (me.dashCd <= 0 && dist > reachOf(mv.unblock) + 18 && rngNext() < cfg.dash) {
         this.pending = { btn: 'dash', hold: toward };
       }
       this.plan = 'approach';
@@ -605,20 +642,20 @@ export class AIController {
     }
 
     // Jurus spesial saat jarak ideal
-    if (energyFull && dist >= hint.specialMin && dist <= hint.specialMax && Math.random() < cfg.special) {
+    if (energyFull && dist >= hint.specialMin && dist <= hint.specialMax && rngNext() < cfg.special) {
       this.press('special');
       return;
     }
 
     // Anti-air: lawan melompat mendekat
-    if (!en.onGround && dist < 66 && cfg.punish) { this.press(Math.random() < 0.55 ? 'style' : 'sPunch'); return; }
+    if (!en.onGround && dist < 66 && cfg.punish) { this.press(rngNext() < 0.55 ? 'style' : 'sPunch'); return; }
 
     // Berjaga acak (tangkis berkala saat sangat dekat)
-    if (dist < 95 && Math.random() < cfg.guardIdle * 0.7) { this.guardFrames = Math.floor(rand(10, 24)); return; }
+    if (dist < 95 && rngNext() < cfg.guardIdle * 0.7) { this.guardFrames = Math.floor(rand(10, 24)); return; }
 
     // Jump-in: melompat mendekat lalu Air Kick / Air Punch (efektif lawan pemain yang jongkok)
     const airBonus = en.isCrouching() ? 1.8 : 1;
-    if (dist > 48 && dist < 118 && Math.random() < cfg.airAttack * airBonus) {
+    if (dist > 48 && dist < 118 && rngNext() < cfg.airAttack * airBonus) {
       this.pending = { btn: 'jump', hold: toward, airPlan: true };
       this.plan = 'attack'; this.planFrames = 4;
       return;
@@ -626,9 +663,9 @@ export class AIController {
 
     if (dist > hint.idealMax) {
       // Terlalu jauh -> kejar agresif dengan dash atau mendekat
-      if (me.dashCd <= 0 && dist > hint.idealMax + 26 && Math.random() < cfg.dash * (hint.dashIn ? 1.35 : 0.75)) {
+      if (me.dashCd <= 0 && dist > hint.idealMax + 26 && rngNext() < cfg.dash * (hint.dashIn ? 1.35 : 0.75)) {
         this.pending = { btn: 'dash', hold: toward };
-      } else if (dist > 70 && Math.random() < cfg.jump) {
+      } else if (dist > 70 && rngNext() < cfg.jump) {
         this.pending = { btn: 'jump', hold: toward };
       }
       if (cfg.punish && hint.retreats && dist <= reachOf(mv.style) + 4) { this.press('style'); return; }
@@ -638,17 +675,17 @@ export class AIController {
 
     if (dist < hint.idealMin && hint.retreats) {
       // Terlalu dekat untuk karakter jarak jauh -> pukul cepat dulu atau dash mundur
-      if (Math.random() < cfg.aggro * 0.75 && dist <= reachOf(mv.sPunch)) {
-        this.press(Math.random() < 0.5 ? 'sPunch' : 'cPunch');
+      if (rngNext() < cfg.aggro * 0.75 && dist <= reachOf(mv.sPunch)) {
+        this.press(rngNext() < 0.5 ? 'sPunch' : 'cPunch');
         return;
       }
-      if (cfg.dash > 0.35 && me.dashCd <= 0 && Math.random() < 0.45) { this.pending = { btn: 'dash', hold: -toward }; return; }
+      if (cfg.dash > 0.35 && me.dashCd <= 0 && rngNext() < 0.45) { this.pending = { btn: 'dash', hold: -toward }; return; }
       this.plan = 'retreat';
       return;
     }
 
     // Jarak pas -> serang agresif dengan variasi berdiri / jongkok / khas
-    if (Math.random() < cfg.aggro) {
+    if (rngNext() < cfg.aggro) {
       const pick = this.pickAttack(dist, reachOf);
       if (pick) { this.press(pick); return; }
       this.plan = 'approach';
@@ -678,7 +715,7 @@ export class AIController {
     ].filter(([k, w]) => w > 0 && dist <= reachOf(mv[k]));
     const total = options.reduce((s, o) => s + o[1], 0);
     if (!total) return null;
-    let r = Math.random() * total;
+    let r = rngNext() * total;
     for (const [k, w] of options) { if ((r -= w) <= 0) return k; }
     return options[0][0];
   }

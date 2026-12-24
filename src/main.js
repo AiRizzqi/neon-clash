@@ -16,6 +16,9 @@ import { Match } from './scenes/match.js';
 import { ArcadeRun } from './scenes/arcade.js';
 import { SurvivalRun } from './scenes/survival.js';
 import { DUMMY_MODES } from './scenes/training.js';
+import { createBossMatchConfig, BOSS_CONFIG } from './scenes/boss.js';
+import { TournamentRun } from './scenes/tournament.js';
+import { dailyChallenges } from './scenes/daily.js';
 import { storage } from './engine/storage.js';
 import { achievements } from './engine/achievements.js';
 import { CHARACTERS } from './data/characters.js';
@@ -38,6 +41,7 @@ ctx.imageSmoothingEnabled = false;
 let match = null;
 let arcadeRun = null;
 let survivalRun = null;
+let tournamentRun = null;
 let trainingDrawerOpen = true;
 let acc = 0;
 let last = performance.now();
@@ -127,6 +131,54 @@ const menus = new Menus({
     survivalRun = new SurvivalRun(cid, pal, storage);
     startMatch(survivalRun.getMatchConfig());
   },
+  onStartBoss: (charId, palette) => {
+    arcadeRun = null; survivalRun = null; tournamentRun = null;
+    startMatch(createBossMatchConfig(charId, palette));
+  },
+  onStartTrials: (charId, palette) => {
+    arcadeRun = null; survivalRun = null; tournamentRun = null;
+    const dummyId = charId === 'titan' ? 'kaze' : 'titan';
+    startMatch({
+      mode: 'trials',
+      p1: charId,
+      p2: dummyId,
+      p1Palette: palette,
+      p2Palette: 0,
+      arena: 'cyber_grid',
+      trialIndex: 0,
+    });
+  },
+  onCreateTournament: (size, humans, difficulty) => {
+    arcadeRun = null; survivalRun = null;
+    tournamentRun = new TournamentRun(size, humans, difficulty);
+    menus.showTournamentBracket(tournamentRun);
+  },
+  onTournamentPlay: () => {
+    if (!tournamentRun) return;
+    const cfg = tournamentRun.getMatchConfig();
+    if (cfg) startMatch(cfg);
+  },
+  onTournamentSim: () => {
+    if (!tournamentRun) return;
+    tournamentRun.simulateCurrentAiMatch();
+    if (tournamentRun.champion && tournamentRun.champion.isHuman) {
+      storage.data.profile.tournamentWins = (storage.data.profile.tournamentWins || 0) + 1;
+      storage.save(true);
+    }
+    menus.showTournamentBracket(tournamentRun);
+  },
+  onTournamentBracket: () => {
+    if (tournamentRun) menus.showTournamentBracket(tournamentRun);
+    else menus.show('title');
+  },
+  onPlayReplay: (replayData) => {
+    if (!replayData || !replayData.cfg) return;
+    arcadeRun = null; survivalRun = null; tournamentRun = null;
+    startMatch({
+      ...replayData.cfg,
+      replayData,
+    });
+  },
   onPrefsChange: applyPrefs,
   onScreen: (name) => {
     document.body.dataset.screen = name;
@@ -142,6 +194,7 @@ function startMatch(cfg) {
   menus.lastCfg = cfg;
   if (match) match.destroy();
   match = new Match(cfg, { audio, input, renderer, settings });
+  if (match.trialCtrl) match.trialCtrl.onComplete = () => updateToolButtons();
   match.onEnd = (res) => {
     endMatch();
     handleMatchResult(res);
@@ -153,8 +206,97 @@ function startMatch(cfg) {
 }
 
 function handleMatchResult(res) {
-  // Catat profil karier & evaluasi Achievement dari event combat nyata
+  // Replay selesai -> langsung tampilkan ringkasan replay tanpa mencatat profil/daily
+  if (res.isReplay) {
+    const wId = res.winner === 0 ? res.p1 : res.winner === 1 ? res.p2 : res.p1;
+    const wPal = res.winner === 0 ? res.p1Palette : res.winner === 1 ? res.p2Palette : res.p1Palette;
+    menus.showResult({
+      resultMode: 'replay_done',
+      replayData: menus.lastCfg?.replayData || null,
+      charId: wId, palette: wPal,
+      label: 'REPLAY SELESAI',
+      title: res.winner === -1 ? 'SERI!' : `${CHARACTERS[wId].name} MENANG!`,
+      scoreText: `RONDE ${res.wins[0]} - ${res.wins[1]}`,
+      stats: res.stats,
+      isPvp: res.mode === 'pvp',
+      p1Name: CHARACTERS[res.p1].name,
+      p2Name: CHARACTERS[res.p2].name,
+    });
+    return;
+  }
+
+  // Catat profil karier, Achievement, & Daily Challenge dari event combat nyata
   achievements.recordMatch(res);
+  const dailyDone = dailyChallenges.evaluateMatch(res);
+  for (const ch of dailyDone) {
+    menus.showAchievementToast({ badge: 'DAY', title: `DAILY: ${ch.title}`, desc: ch.desc });
+  }
+
+  // Mode Local Tournament (FASE 10)
+  if (res.tournamentMode && tournamentRun) {
+    const out = tournamentRun.recordMatchResult(res.winner, res.wins, res.swapped);
+    if (out.status === 'rematch') {
+      menus.showResult({
+        resultMode: 'standard',
+        lastCfg: menus.lastCfg,
+        charId: res.p1, palette: res.p1Palette,
+        label: 'TURNAMEN — SERI (REMATCH!)',
+        title: 'SERI — TANDING ULANG!',
+        scoreText: `RONDE ${res.wins[0]} - ${res.wins[1]}`,
+        stats: res.stats,
+        replayData: res.replayData,
+        p1Name: CHARACTERS[res.p1].name,
+        p2Name: CHARACTERS[res.p2].name,
+      });
+      return;
+    }
+    if (out.status === 'champion' && out.champion?.isHuman) {
+      storage.data.profile.tournamentWins = (storage.data.profile.tournamentWins || 0) + 1;
+      storage.save(true);
+    }
+    const wId = res.winner === 0 ? res.p1 : res.p2;
+    const wPal = res.winner === 0 ? res.p1Palette : res.p2Palette;
+    menus.showResult({
+      resultMode: 'tournament_next',
+      charId: wId, palette: wPal,
+      label: out.status === 'champion' ? 'TOURNAMENT CHAMPION!' : 'LAGA TURNAMEN SELESAI',
+      title: out.status === 'champion' ? `${out.champion.name} JUARA!` : `${CHARACTERS[wId].name} MELAJU!`,
+      scoreText: `RONDE ${res.wins[0]} - ${res.wins[1]}`,
+      extraText: out.status === 'champion' ? 'Selamat menjuarai Local Tournament NEON CLASH!' : `Menuju ${out.roundLabel}`,
+      stats: res.stats,
+      replayData: res.replayData,
+      isPvp: res.mode === 'pvp',
+      p1Name: CHARACTERS[res.p1].name,
+      p2Name: CHARACTERS[res.p2].name,
+    });
+    return;
+  }
+
+  // Mode Boss Battle Khusus (FASE 9)
+  if (res.bossBattle) {
+    const won = res.winner === 0;
+    if (won) storage.recordBossClear(res.elapsedSec || 0);
+    const bestT = storage.data.boss.bestTimeSec ? `  |  BEST: ${storage.data.boss.bestTimeSec}S` : '';
+    menus.showResult({
+      resultMode: 'boss_result',
+      lastCfg: { p1: res.p1, p1Palette: res.p1Palette, mode: 'boss' },
+      charId: won ? res.p1 : res.p2,
+      palette: won ? res.p1Palette : res.p2Palette,
+      label: won ? 'BOSS BATTLE VICTORY!' : 'BOSS BATTLE DEFEAT',
+      title: won ? `${CHARACTERS[res.p1].name} TAKLUKKAN ${BOSS_CONFIG.name}!` : `${BOSS_CONFIG.name} BERJAYA`,
+      scoreText: `RONDE ${res.wins[0]} - ${res.wins[1]}  |  CLEAR: ${storage.data.boss.clears || 0}${bestT}`,
+      extraText: res.elapsedSec ? `Waktu Duel: ${res.elapsedSec} detik` : '',
+      ending: won ? {
+        title: 'INTI OMEGA TERHENTIKAN',
+        epilogue: `${CHARACTERS[res.p1].name} membaca pola serangan dua fase OMEGA CORE dan menghancurkan inti reaktornya dalam duel penentuan!`,
+      } : null,
+      stats: res.stats,
+      replayData: res.replayData,
+      p1Name: CHARACTERS[res.p1].name,
+      p2Name: BOSS_CONFIG.name,
+    });
+    return;
+  }
 
   if (res.mode === 'arcade' && arcadeRun) {
     const out = arcadeRun.onMatchEnd(res);
@@ -173,6 +315,7 @@ function handleMatchResult(res) {
         extraText: `Continue terpakai: ${out.continuesUsed}`,
         ending: out.ending,
         stats: out.journeyStats,
+        replayData: res.replayData,
         statsHeading: 'STATISTIK PERJALANAN ARCADE',
         p1Name: CHARACTERS[charId].name,
       });
@@ -251,6 +394,7 @@ function handleMatchResult(res) {
       title: `STREAK: ${out.winStreak} MENANG`,
       scoreText: `SKOR: ${out.totalScore}  (REKOR: ${out.highScore} | BEST STREAK: ${out.bestStreak})`,
       stats: out.runStats,
+      replayData: res.replayData,
       statsHeading: 'STATISTIK TOTAL SURVIVAL',
       p1Name: CHARACTERS[charId].name,
     });
@@ -277,6 +421,7 @@ function handleMatchResult(res) {
     title,
     scoreText: sub,
     stats: res.stats,
+    replayData: res.replayData,
     isPvp,
     p1Name: CHARACTERS[res.p1].name,
     p2Name: CHARACTERS[res.p2].name,
@@ -324,6 +469,31 @@ function updateToolButtons() {
       $('#tr-cam').textContent = o.camEffects ? 'CAM:ON' : 'CAM:OFF';
       $('#tr-cam').classList.toggle('on', o.camEffects);
       $('#tr-vfx').textContent = 'VFX:' + o.vfxIntensity.slice(0, 4).toUpperCase();
+    }
+  }
+
+  // Panel Combo Trials (FASE 7)
+  const isTrials = !!(match && match.trials && match.trialCtrl);
+  const trTools = $('#trial-tools');
+  if (trTools) {
+    trTools.hidden = !isTrials;
+    if (isTrials) {
+      const tc = match.trialCtrl;
+      $('#trl-info').textContent = `TRIAL ${tc.index + 1}/${tc.list.length} (${tc.completedCount()} CLEAR)`;
+    }
+  }
+
+  // Panel Replay Match Playback (FASE 8)
+  const isRep = !!(match && match.isReplay && match.replayPlayer);
+  const repTools = $('#replay-tools');
+  if (repTools) {
+    repTools.hidden = !isRep;
+    if (isRep) {
+      const rp = match.replayPlayer;
+      $('#rep-pause').textContent = rp.paused ? 'PLAY' : 'PAUSE';
+      $('#rep-pause').classList.toggle('on', rp.paused);
+      $('#rep-speed').textContent = `SPD:${rp.speed}X`;
+      $('#rep-speed').classList.toggle('on', rp.speed !== 1);
     }
   }
 }
@@ -422,6 +592,57 @@ $('#tr-rst')?.addEventListener('click', () => {
   match.trainingCtrl.dmgStats.scalingPct = 100;
 });
 
+// Kontrol Combo Trials (FASE 7)
+$('#trl-prev')?.addEventListener('click', () => {
+  if (!match?.trialCtrl) return;
+  audio.play('select');
+  match.trialCtrl.prevTrial();
+  updateToolButtons();
+});
+$('#trl-next')?.addEventListener('click', () => {
+  if (!match?.trialCtrl) return;
+  audio.play('select');
+  match.trialCtrl.nextTrial();
+  updateToolButtons();
+});
+$('#trl-reset')?.addEventListener('click', () => {
+  if (!match?.trialCtrl) return;
+  audio.play('select');
+  match.trialCtrl.resetPosition();
+  updateToolButtons();
+});
+
+// Kontrol Replay Match Playback (FASE 8)
+$('#rep-pause')?.addEventListener('click', () => {
+  if (!match?.replayPlayer) return;
+  match.replayPlayer.togglePause();
+  updateToolButtons();
+});
+$('#rep-step')?.addEventListener('click', () => {
+  if (!match?.replayPlayer) return;
+  match.replayPlayer.stepOneFrame();
+  match.update();
+  updateToolButtons();
+});
+$('#rep-speed')?.addEventListener('click', () => {
+  if (!match?.replayPlayer) return;
+  match.replayPlayer.cycleSpeed();
+  updateToolButtons();
+});
+$('#rep-restart')?.addEventListener('click', () => {
+  if (!match?.replayPlayer) return;
+  match.restartReplay();
+  updateToolButtons();
+});
+
+// FASE 5: Tekan Enter / Space saat Intro Karakter Ronde 1 untuk Skip Intro (sinkron deterministik!)
+window.addEventListener('keydown', (e) => {
+  if (match && match.phase === 'charIntro' && !match.isReplay && (e.key === 'Enter' || e.code === 'Space')) {
+    e.preventDefault();
+    match.skipIntro(true);
+  }
+});
+
 document.addEventListener('fullscreenchange', updateToolButtons);
 document.querySelectorAll('.tool').forEach((b) => b.addEventListener('pointerup', () => b.blur()));
 
@@ -491,7 +712,7 @@ document.addEventListener('visibilitychange', () => {
  * GAME LOOP (Fixed Timestep 60 FPS)
  * ===================================================================== */
 function loop(now) {
-  const dt = Math.min(0.1, (now - last) / 1000);
+  const dt = Math.max(0, Math.min(0.1, (now - last) / 1000));
   last = now;
 
   const m = match;

@@ -1,5 +1,5 @@
 /* =====================================================================
- * NEON CLASH 3.0 — src/scenes/match.js
+ * NEON CLASH 4.0 — src/scenes/match.js
  * ---------------------------------------------------------------------
  * Scene pertarungan terpadu untuk seluruh mode (tanpa duplikasi engine):
  *   - 1P VS AI ('versus')
@@ -7,22 +7,31 @@
  *   - ARCADE MODE ('arcade')
  *   - SURVIVAL MODE ('survival') — HP carry-over & 1 ronde per duel
  *   - TRAINING MODE 2.0 ('training') — via TrainingController
+ *   - COMBO TRIALS ('trials') — 40 trial dengan verifikasi hit nyata
+ *   - BOSS BATTLE ('boss') — OMEGA CORE 2-fase dengan pola terbaca
+ *   - TOURNAMENT ('tournament') — bracket 4/8 peserta
+ *   - REPLAY PLAYBACK ('replay') — pemutaran deterministik + deteksi desync
  *
- * Fitur sinematik & telemetri 3.0:
- *   - Super Freeze & Cut-In (0.35 detik / 21 frame pada Special L)
- *   - Dynamic Camera 2D (zoom/pan ter-clamp, HUD stabil)
- *   - Arena Interaction FX (visual murni per arena)
- *   - MatchStats nyata (14 metrik dari event combat)
- *   - Palette Swap otomatis untuk Mirror Match
+ * Sistem Combat & Sinematik 4.0:
+ *   - Clash System (active hitbox vs active hitbox, 0 dmg, dual spark)
+ *   - Wall Splat, Wall Bounce (maks 1x/combo), Corner Escape
+ *   - Burst Escape (Combo Breaker 70 energi), Push Block, Delayed Wake-Up
+ *   - Character Intro & Rivalry Interaction + Skip Intro
+ *   - Unique Victory & Defeat Animations
+ *   - Super Freeze & Cut-In, Dynamic Camera 2D, Arena Interaction FX
  * ===================================================================== */
 
-import { Fighter, STAGE, STATE, EMPTY_INPUT, separateFighters } from '../engine/fighter.js';
+import { Fighter, STAGE, STATE, EMPTY_INPUT, separateFighters, checkClash } from '../engine/fighter.js';
 import { AIController } from '../engine/ai.js';
 import { VFX } from '../engine/vfx.js';
 import { Camera } from '../engine/camera.js';
 import { FinisherDirector } from '../engine/finishers.js';
 import { MatchStats } from '../engine/stats.js';
+import { SeededRNG } from '../engine/rng.js';
+import { ReplayRecorder, ReplayPlayer } from '../engine/replay.js';
 import { TrainingController } from './training.js';
+import { TrialController } from './trials.js';
+import { BossController, BOSS_CONFIG } from './boss.js';
 import { triggerVibration } from '../engine/gamepad.js';
 import { storage } from '../engine/storage.js';
 import { BALANCE, CHARACTERS } from '../data/characters.js';
@@ -31,6 +40,91 @@ import { drawText } from '../engine/pixelfont.js';
 import { W, H } from '../engine/renderer.js';
 
 const SUPER_FREEZE_FRAMES = 21; // ~0.35 detik pada 60 FPS
+const CHAR_INTRO_FRAMES = 96;   // ~1.6 detik intro karakter & dialog Rivalry (bisa di-skip)
+const KO_LOGIC_FRAMES = 18;     // 18 frame @ 0.2x slowmo = tepat 1.50 detik waktu nyata (100% deterministik!)
+const ANNOUNCE_FRAMES = 120;    // tepat 2.00 detik @ 60 FPS
+const MATCH_END_FRAMES = 144;   // tepat 2.40 detik @ 60 FPS
+
+/**
+ * FASE 5: Dialog Rivalry khusus matchup (murni presentasi, 0 perubahan stat/damage).
+ * Memakai karakter ASCII aman untuk pixel font 5x7.
+ */
+const RIVALRY_DIALOGUES = {
+  kaze_titan: {
+    p1: 'KAZE: BAJA TEBALMU TAKKAN MENAHAN BILAH CYAN INI!',
+    p2: 'TITAN-X: PEDANG KUNO VS REAKTOR TEMPUR. ANALISIS: KALAH.',
+  },
+  titan_kaze: {
+    p1: 'TITAN-X: TARGET BERPEDANG TERDETEKSI. PROTOKOL HANCURKAN.',
+    p2: 'KAZE: MESIN DINGIN... MARI UJI SEBERAPA CEPAT REAKSIMU!',
+  },
+  volt_sora: {
+    p1: 'VOLT: TERUSLAH MELOMPAT! SATU TINJU PETIRKU CUKUP!',
+    p2: 'SORA: KEKUATAN TAK ADA ARTINYA BILA TAK BISA MENYENTUHKU.',
+  },
+  sora_volt: {
+    p1: 'SORA: KECEPATAN MENGALAHKAN OTOT KASAR, BRAWLER!',
+    p2: 'VOLT: HEH, TUNGGU SAAT THUNDER RUSH MENGEJARMU!',
+  },
+  kaze_sora: {
+    p1: 'KAZE: BAYANGAN YANG LINCAH... TAPI PEDANGKU LEBIH TAJAM.',
+    p2: 'SORA: COBA IKUTI LANGKAH BULANKU, RONIN!',
+  },
+  sora_kaze: {
+    p1: 'SORA: JANGKAUAN PEDANGMU AKAN KUTEMBUS DALAM SEKEJAP!',
+    p2: 'KAZE: MASUKLAH KE JARAK TEBASKU JIKA BERANI.',
+  },
+  volt_titan: {
+    p1: 'VOLT: ROBOT RAKSASA? SEMAKIN BESAR, SEMAKIN SERU DIPUKUL!',
+    p2: 'TITAN-X: TINJU ORGANIK TIDAK CUKUP MENEMBUS ARMORKU.',
+  },
+  titan_volt: {
+    p1: 'TITAN-X: TEGANGAN LISTRIK TERDETEKSI. MENYALAKAN PERISAI.',
+    p2: 'VOLT: SIAP-SIAP KORSLETING, KALENG RAKSASA!',
+  },
+  kaze_volt: {
+    p1: 'KAZE: TINJU TANPA PRESISI HANYA AKAN TERBELAH.',
+    p2: 'VOLT: JAGA JARAK TERUS? SINI KUTEROBOS!',
+  },
+  volt_kaze: {
+    p1: 'VOLT: PEDANG NEONMU KEREN, TAPI TINJUKU LEBIH CEPAT!',
+    p2: 'KAZE: BUKTIKAN DI ARENA, STREET BRAWLER.',
+  },
+  sora_titan: {
+    p1: 'SORA: TERLALU LAMBAT UNTUK MENANGKAPKU, MECHA!',
+    p2: 'TITAN-X: SATU HANTAMAN PISTON SUDAH CUKUP MENJATUHKANMU.',
+  },
+  titan_sora: {
+    p1: 'TITAN-X: MENGUNCI TARGET BERKECEPATAN TINGGI.',
+    p2: 'SORA: KUNCI SAJA BAYANGANKU!',
+  },
+};
+
+export function getRivalryDialogue(f1, f2, isBossBattle = false) {
+  if (isBossBattle) {
+    return {
+      p1: `${f1.name}: INTI OMEGA... AKU AKAN MENGHENTIKANMU DI SINI!`,
+      p2: 'OMEGA CORE: SISTEM TEMPUR FASE 1 AKTIF. TUNJUKKAN BATASMU!',
+      isRivalry: true,
+    };
+  }
+  const key = `${f1.data.id}_${f2.data.id}`;
+  if (RIVALRY_DIALOGUES[key]) {
+    return { ...RIVALRY_DIALOGUES[key], isRivalry: true };
+  }
+  if (f1.data.id === f2.data.id) {
+    return {
+      p1: `${f1.name}: BAYANGANKU SENDIRI? MARI BUKTIKAN SIAPA YANG ASLI!`,
+      p2: `${f2.name}: TAK ADA RUANG UNTUK DUA PETARUNG YANG SAMA!`,
+      isRivalry: true,
+    };
+  }
+  return {
+    p1: `${f1.name}: SIAP BERTARUNG!`,
+    p2: `${f2.name}: TUNJUKKAN KEMAMPUANMU!`,
+    isRivalry: false,
+  };
+}
 
 export class Match {
   /**
@@ -46,9 +140,18 @@ export class Match {
 
     this.arena = ARENAS[cfg.arena] || ARENAS.dojo;
     this.mode = this.cfg.mode;
+    this.isReplay = !!cfg.replayData;
     this.training = this.mode === 'training';
+    this.trials = this.mode === 'trials';
+    this.bossBattle = !!cfg.bossBattle || this.mode === 'boss';
     this.pvp = this.mode === 'pvp';
     this.roundsToWin = this.cfg.roundsToWin || BALANCE.roundsToWin;
+
+    // Seed PRNG deterministik untuk AI & Replay Match
+    const seed = this.isReplay
+      ? cfg.replayData.seed
+      : (cfg.seed ?? ((Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) >>> 0));
+    this.rng = new SeededRNG(seed);
 
     // Palette Swap: jika Mirror Match memakai warna sama, P2 otomatis memakai warna alternatif
     const p1Pal = cfg.p1Palette ?? 0;
@@ -63,13 +166,33 @@ export class Match {
       new Fighter(CHARACTERS[cfg.p2], 1, p2Pal),
     ];
 
-    // Mode PvP & Training tidak menjalankan AI default (Training punya dummy/AI sendiri)
-    this.ai = (this.training || this.pvp) ? null : new AIController(this.fighters[1], this.fighters[0], cfg.difficulty);
+    // Konfigurasi Boss Battle Khusus ("OMEGA CORE"): 2 fase adil, 240 HP, damage tetap asli
+    if (this.bossBattle) {
+      const boss = this.fighters[1];
+      boss.name = cfg.bossName || BOSS_CONFIG.name;
+      boss.maxHp = cfg.bossMaxHp || BOSS_CONFIG.maxHp;
+      boss.hp = boss.maxHp;
+      boss.hpGhost = boss.maxHp;
+    }
+
+    // Pengendali lawan: Replay / PvP / Training / Trials / Boss Battle / AI standar
+    this.bossCtrl = this.bossBattle ? new BossController(this.fighters[1], this.fighters[0], this.rng) : null;
+    if (this.isReplay || this.training || this.trials || this.pvp || this.bossBattle) {
+      this.ai = null;
+    } else {
+      this.ai = new AIController(this.fighters[1], this.fighters[0], cfg.difficulty, this.rng);
+    }
+
     this.vfx = new VFX();
     this.camera = new Camera(W, H);
     this.finisher = new FinisherDirector();
     this.stats = new MatchStats();
     this.trainingCtrl = this.training ? new TrainingController(this) : null;
+    this.trialCtrl = this.trials ? new TrialController(this, cfg.p1, cfg.trialIndex || 0) : null;
+    this.replayPlayer = this.isReplay ? new ReplayPlayer(cfg.replayData) : null;
+    this.recorder = (!this.isReplay && !this.training && !this.trials)
+      ? new ReplayRecorder({ ...this.cfg, p1Palette: p1Pal, p2Palette: p2Pal }, this.rng.initialSeed)
+      : null;
 
     // Alias kompatibilitas dengan v2.0
     this.trainingOpts = this.trainingCtrl ? this.trainingCtrl.opts : {
@@ -81,8 +204,9 @@ export class Match {
 
     this.world = {
       hitstop: 0,
+      tick: 0,
       projectiles: [],
-      training: this.training,
+      training: this.training || this.trials,
       finisherActive: false,
       emit: (type, data) => this.onEvent(type, data),
     };
@@ -98,6 +222,10 @@ export class Match {
 
     // State Super Freeze & Cut-In (0.35 detik saat Special L aktif)
     this.superFreeze = { active: false, frames: 0, total: SUPER_FREEZE_FRAMES, fighter: null, moveName: '' };
+    this.rivalry = getRivalryDialogue(this.fighters[0], this.fighters[1], this.bossBattle);
+    this.introSkipped = false;
+    this.pendingSkipIntro = false;
+    this.fightFrames = 0;
 
     this.wins = [0, 0];
     this.round = 1;
@@ -110,6 +238,9 @@ export class Match {
     this.lastSigCombo = null;
     this.timer = BALANCE.roundTime * 60;
     this.koWinner = null;
+    this.koFrames = 0;
+    this.announceFrames = 0;
+    this.endFrames = 0;
     this.announceT = 0;
     this.endT = 0;
     this.lastDeny = -99;
@@ -129,12 +260,58 @@ export class Match {
 
   get timeScale() {
     if (this.paused) return 0;
+    if (this.replayPlayer) {
+      const ts = this.replayPlayer.getTimeScale();
+      if (ts === 0) return 0;
+      return ts * this.vfx.timeScale;
+    }
     if (this.trainingCtrl) {
       const ts = this.trainingCtrl.getTimeScale();
       if (ts === 0) return 0;
       return ts * this.vfx.timeScale;
     }
     return this.vfx.timeScale;
+  }
+
+  /**
+   * Melewati animasi Intro & dialog Rivalry Ronde 1.
+   * Jika dipanggil dari tombol keyboard (Enter/Space) di antara frame, set
+   * `deferred = true` agar sinkron di titik pasti `update()` demi 0 desync Replay!
+   */
+  skipIntro(deferred = false) {
+    if (this.phase !== 'charIntro') return false;
+    if (deferred) {
+      this.pendingSkipIntro = true;
+      return true;
+    }
+    this.pendingSkipIntro = false;
+    this.introSkipped = true;
+    if (this.recorder && this.recorder.introSkipFrame < 0) {
+      this.recorder.introSkipFrame = this.frameCount;
+    }
+    for (const f of this.fighters) {
+      if (f.state === STATE.INTRO) f.setState(STATE.IDLE);
+    }
+    this.phase = 'intro';
+    this.phaseFrame = 0;
+    this.banner = null;
+    return true;
+  }
+
+  /** Memutar ulang Replay dari frame 0 secara deterministik. */
+  restartReplay() {
+    if (!this.replayPlayer) return;
+    this.rng.reset(this.replayPlayer.data.seed);
+    this.replayPlayer.reset();
+    this.stats = new MatchStats();
+    this.wins = [0, 0];
+    this.round = 1;
+    this.frameCount = 0;
+    this.fightFrames = 0;
+    this.ended = false;
+    this.introSkipped = false;
+    this.pendingSkipIntro = false;
+    this.startRound();
   }
 
   togglePause() {
@@ -159,7 +336,7 @@ export class Match {
     const p1StartHp = (this.mode === 'survival' && this.round === 1 && this.cfg.p1StartHp)
       ? this.cfg.p1StartHp : null;
     a.reset(150, 1, p1StartHp);
-    b.reset(330, -1, null);
+    b.reset(330, -1, null, this.bossBattle ? (this.cfg.bossMaxHp || BOSS_CONFIG.maxHp) : null);
     this.world.projectiles.length = 0;
     this.world.hitstop = 0;
     this.world.finisherActive = false;
@@ -170,16 +347,36 @@ export class Match {
     this.superFreeze.frames = 0;
     this.arenaFx = { moonPulse: 0, neonSurge: 0, lavaSurge: 0, stormLightning: 0, stormGust: 0 };
     if (this.ai) this.ai.reset();
+    if (this.bossCtrl) this.bossCtrl.reset();
     if (this.trainingCtrl) this.trainingCtrl.reset();
     this.timer = BALANCE.roundTime * 60;
-    this.phase = this.training ? 'fight' : 'intro';
     this.phaseFrame = 0;
-    this.banner = this.training ? { age: 0, text: 'TRAINING', color: '#00f0ff', scale: 5, sub: 'ATUR DUMMY DI PANEL BAWAH' } : null;
+    this.koFrames = 0;
+    this.announceFrames = 0;
+    this.endFrames = 0;
     this.lastSigCombo = null;
     this.koWinner = null;
-    if (this.training) {
+
+    if (this.trials && this.trialCtrl) {
+      this.phase = 'fight';
+      this.trialCtrl.resetPosition();
+      this.banner = null;
+    } else if (this.training) {
+      this.phase = 'fight';
+      this.banner = { age: 0, text: 'TRAINING', color: '#00f0ff', scale: 5, sub: 'ATUR DUMMY DI PANEL BAWAH' };
       a.energy = BALANCE.maxEnergy;
       b.energy = BALANCE.maxEnergy;
+    } else if (this.round === 1 && !this.cfg.skipIntro) {
+      // FASE 5: Intro khusus setiap karakter + Dialog Rivalry di Ronde 1 (bisa di-skip!)
+      this.phase = 'charIntro';
+      a.setState(STATE.INTRO);
+      b.setState(STATE.INTRO);
+      a.introFrame = 0;
+      b.introFrame = 0;
+      this.banner = null;
+    } else {
+      this.phase = 'intro';
+      this.banner = null;
     }
   }
 
@@ -200,6 +397,7 @@ export class Match {
   /** Dipanggil saat salah satu petarung K.O. */
   startKO(k0, k1) {
     this.phase = 'ko';
+    this.koFrames = KO_LOGIC_FRAMES;
     this.world.projectiles.length = 0;
     this.koWinner = k0 && k1 ? -1 : (k0 ? 1 : 0);
     for (const [i, f] of this.fighters.entries()) {
@@ -207,30 +405,32 @@ export class Match {
       this.vfx.explosion(f.x, f.y - 26, f.colors.accent, 80);
     }
     // Interaksi Arena saat K.O. (visual murni)
-    if (this.arena.id === 'dojo') this.arenaFx.moonPulse = 1.0;
+    if (this.arena.id === 'dojo' || this.arena.id === 'sky_citadel' || this.arena.id === 'cherry_plaza') this.arenaFx.moonPulse = 1.0;
     else if (this.arena.id === 'storm') { this.arenaFx.stormLightning = 1.0; this.arenaFx.stormGust = 1.0; }
-    else if (this.arena.id === 'neon') this.arenaFx.neonSurge = 1.0;
-    else if (this.arena.id === 'magma') this.arenaFx.lavaSurge = 1.0;
+    else if (this.arena.id === 'neon' || this.arena.id === 'cyber_grid' || this.arena.id === 'sunset_pier') this.arenaFx.neonSurge = 1.0;
+    else if (this.arena.id === 'magma' || this.arena.id === 'glacier_aurora' || this.arena.id === 'canyon_bridge') this.arenaFx.lavaSurge = 1.0;
 
-    this.vfx.startSlowmo(0.2, 1.5);
+    this.vfx.startSlowmo(0.2, 1.55);
     this.vfx.flash(1, '#ffffff');
     this.vfx.shake(8, 26);
     this.audio.play('ko');
     this.vibrate(70);
   }
 
-  /** Mengumumkan hasil ronde (K.O. / TIME UP) dan memberi poin. */
+  /** Mengumumkan hasil ronde (K.O. / TIME UP) dan memberi poin + pose Victory / Defeat unik. */
   beginAnnounce(text, winner, color) {
     this.phase = 'announce';
     this.announceT = 0;
+    this.announceFrames = 0;
     this.roundWinner = winner;
     if (winner === -1) { this.wins[0]++; this.wins[1]++; } else this.wins[winner]++;
     for (const [i, f] of this.fighters.entries()) {
-      if (winner === -1 || i !== winner || f.state === STATE.KO) continue;
+      if (f.state === STATE.KO) continue;
       f.clearMove();
-      f.setState(STATE.WIN);
+      if (winner === i) f.setState(STATE.WIN);
+      else if (winner !== -1) f.setState(STATE.DEFEAT); // FASE 6: Animasi kekalahan unik saat Time Up
     }
-    const sub = winner === -1 ? 'SERI!' : `${this.fighters[winner].name} (${winner === 0 ? 'P1' : (this.pvp ? 'P2' : 'CPU')}) MENANG RONDE`;
+    const sub = winner === -1 ? 'SERI!' : `${this.fighters[winner].name} (${winner === 0 ? 'P1' : (this.pvp ? 'P2' : (this.bossBattle ? 'BOSS' : 'CPU'))}) MENANG RONDE`;
     this.setBanner({ text, color, scale: 8, sub, glow: color });
   }
 
@@ -248,14 +448,17 @@ export class Match {
     }
     this.phase = 'matchEnd';
     this.endT = 0;
+    this.endFrames = 0;
     this.matchWinner = mw;
     this.vfx.clear();
     if (mw === -1) {
       this.setBanner({ text: 'SERI', color: '#cfd0ff', scale: 8 });
     } else {
-      const winSub = this.pvp
-        ? (mw === 0 ? 'PEMAIN 1 MENANG!' : 'PEMAIN 2 MENANG!')
-        : (mw === 0 ? 'SELAMAT, KAMU MENANG!' : 'COBA LAGI!');
+      const winSub = this.isReplay
+        ? 'REPLAY SELESAI'
+        : this.pvp
+          ? (mw === 0 ? 'PEMAIN 1 MENANG!' : 'PEMAIN 2 MENANG!')
+          : (mw === 0 ? (this.bossBattle ? 'OMEGA CORE DIKALAHKAN!' : 'SELAMAT, KAMU MENANG!') : 'COBA LAGI!');
       this.setBanner({
         text: this.fighters[mw].name + ' MENANG!',
         color: this.fighters[mw].colors.accent,
@@ -271,12 +474,17 @@ export class Match {
    * ------------------------------------------------------------------ */
   update() {
     if (this.paused) return;
+    if (this.replayPlayer && this.replayPlayer.paused) {
+      if (this.replayPlayer.stepAllowance <= 0) return;
+      this.replayPlayer.stepAllowance--;
+    }
     if (this.trainingCtrl && this.trainingCtrl.opts.frameStepPaused) {
       if (this.trainingCtrl.stepAllowance <= 0) return;
       this.trainingCtrl.stepAllowance--;
     }
 
     this.frameCount++;
+    this.world.tick = this.frameCount;
     if (this.banner) this.banner.age++;
     if (this.lastSigCombo && --this.lastSigCombo.timer <= 0) this.lastSigCombo = null;
 
@@ -289,9 +497,10 @@ export class Match {
 
     // SUPER FREEZE & CUT-IN (0.35 detik): bekukan logika tanpa mengubah frame data / hitbox
     if (this.superFreeze.active) {
-      // Tetap baca input supaya tidak menumpuk saat freeze, tetapi tidak menerapkannya
-      this.input.readPlayer(0);
-      if (this.pvp) this.input.readPlayer(1);
+      if (!this.isReplay) {
+        this.input.readPlayer(0);
+        if (this.pvp) this.input.readPlayer(1);
+      }
       this.vfx.update();
       this.camera.update(this.fighters);
       if (--this.superFreeze.frames <= 0) {
@@ -314,8 +523,10 @@ export class Match {
 
     // --- Koreografi Cinematic Finisher (mengambil alih sampai selesai, tanpa double K.O.) ---
     if (this.finisher.active) {
-      this.input.readPlayer(0);
-      if (this.pvp) this.input.readPlayer(1);
+      if (!this.isReplay) {
+        this.input.readPlayer(0);
+        if (this.pvp) this.input.readPlayer(1);
+      }
       const res = this.finisher.update(this);
       this.camera.update(this.fighters);
       if (res && res.done) {
@@ -334,10 +545,39 @@ export class Match {
       return;
     }
 
-    // --- Alur intro ---
+    // --- FASE 5: Character Intro & Rivalry Dialogue (Ronde 1, bisa di-skip) ---
+    if (this.phase === 'charIntro') {
+      const r1 = this.isReplay ? EMPTY_INPUT : this.input.readPlayer(0);
+      const r2 = (!this.isReplay && this.pvp) ? this.input.readPlayer(1) : EMPTY_INPUT;
+      if (this.replayPlayer) {
+        const sk = this.replayPlayer.data.introSkipFrame;
+        if (sk != null && sk >= 0 && this.frameCount >= sk) {
+          this.skipIntro(false);
+        }
+      } else if (this.pendingSkipIntro || (this.phaseFrame > 8 && (r1.punch || r1.kick || r2.punch || r2.kick))) {
+        this.skipIntro(false);
+      }
+      if (this.phase === 'charIntro') {
+        f1.update(EMPTY_INPUT, f2, this.world);
+        f2.update(EMPTY_INPUT, f1, this.world);
+        if (this.phaseFrame === 1) this.camera.focus(f1.x, f1.y - 34, 1.12, 42, 2);
+        if (this.phaseFrame === 48) this.camera.focus(f2.x, f2.y - 34, 1.12, 42, 2);
+        this.vfx.update();
+        this.camera.update(this.fighters);
+        if (this.phaseFrame >= CHAR_INTRO_FRAMES) {
+          for (const f of this.fighters) if (f.state === STATE.INTRO) f.setState(STATE.IDLE);
+          this.phase = 'intro';
+          this.phaseFrame = 0;
+        }
+        return;
+      }
+    }
+
+    // --- Alur intro ronde (ROUND 1 -> FIGHT!) ---
     if (this.phase === 'intro') {
       if (this.phaseFrame === 1) {
-        this.setBanner({ text: this.introTitle(), color: this.cfg.isBoss ? '#ff5a66' : '#ffffff', scale: 6 });
+        const title = this.introTitle();
+        this.setBanner({ text: title, color: this.cfg.isBoss ? '#ff5a66' : '#ffffff', scale: title.length > 11 ? 4 : 6 });
         this.audio.play('round');
       }
       if (this.phaseFrame === 70) { this.setBanner({ text: 'FIGHT!', color: '#ffe14a', scale: 9, glow: '#ff8a00' }); this.audio.play('fight'); }
@@ -346,18 +586,41 @@ export class Match {
     }
     if (this.phase === 'fight' && this.banner && this.banner.age > 36) this.banner = null;
 
-    // --- Input Independen P1 & P2 ---
-    const raw1 = this.input.readPlayer(0);
-    const raw2 = this.pvp ? this.input.readPlayer(1) : EMPTY_INPUT;
+    // Pastikan tidak ada karakter tertinggal di STATE.INTRO saat pertarungan aktif
+    if (this.phase === 'fight') {
+      if (f1.state === STATE.INTRO) f1.setState(STATE.IDLE);
+      if (f2.state === STATE.INTRO) f2.setState(STATE.IDLE);
+    }
+
+    // --- Input Independen P1 & P2 (atau Replay Playback deterministik) ---
     const fighting = this.phase === 'fight';
-    const in1 = fighting ? raw1 : EMPTY_INPUT;
+    let in1 = EMPTY_INPUT;
     let in2 = EMPTY_INPUT;
-    if (fighting) {
-      if (this.pvp) in2 = raw2;
-      else if (this.ai) in2 = this.ai.update(this.world);
-      else if (this.trainingCtrl) in2 = this.trainingCtrl.getDummyInput(f1, f2, this.world);
+    if (this.replayPlayer) {
+      if (fighting) {
+        [in1, in2] = this.replayPlayer.getInputs(this.frameCount);
+        if (this.bossCtrl) this.bossCtrl.checkPhaseTransition(this.world);
+      }
+      this.replayPlayer.verifyChecksum(this.frameCount, this);
+    } else {
+      const raw1 = this.input.readPlayer(0);
+      const raw2 = this.pvp ? this.input.readPlayer(1) : EMPTY_INPUT;
+      in1 = fighting ? raw1 : EMPTY_INPUT;
+      if (fighting) {
+        if (this.pvp) in2 = raw2;
+        else if (this.bossCtrl) in2 = this.bossCtrl.update(this.world);
+        else if (this.ai) in2 = this.ai.update(this.world);
+        else if (this.trainingCtrl) in2 = this.trainingCtrl.getDummyInput(f1, f2, this.world);
+        else if (this.trialCtrl) in2 = this.trialCtrl.getDummyInput();
+      }
+      if (this.recorder && fighting) {
+        this.recorder.recordFrame(this.frameCount, in1, in2, this);
+      }
     }
     if (this.trainingCtrl && fighting) this.trainingCtrl.recordInput(in1, f1);
+
+    // --- FASE 1: Cek CLASH terlebih dahulu jika kedua hitbox aktif sudah bertabrakan ---
+    if (fighting) checkClash(f1, f2, this.world);
 
     // --- Update petarung, proyektil, tabrakan badan ---
     // Bergantian urutan update tiap frame agar P1 dan P2 adil (0 bias frame pertama!)
@@ -386,14 +649,38 @@ export class Match {
     this.vfx.update();
     this.camera.update(this.fighters);
 
-    // --- Training Mode 2.0 ---
+    // --- Training Mode 2.0 / Combo Trials ---
     if (this.trainingCtrl) {
       this.trainingCtrl.postUpdate();
+      return;
+    }
+    if (this.trialCtrl) {
+      this.trialCtrl.postUpdate();
+      return;
+    }
+
+    // --- Transisi K.O., Announce, & Match End berbasis frame tetap (100% deterministik untuk Replay!) ---
+    if (this.phase === 'ko') {
+      if (--this.koFrames <= 0) {
+        this.vfx.slow.remaining = 0;
+        this.beginAnnounce('K.O.', this.koWinner, '#ff3b4a');
+      }
+      return;
+    }
+    if (this.phase === 'announce') {
+      if (++this.announceFrames >= ANNOUNCE_FRAMES) this.finishRound();
+      return;
+    }
+    if (this.phase === 'matchEnd') {
+      if (++this.endFrames >= MATCH_END_FRAMES && !this.ended) {
+        this.emitMatchEnd();
+      }
       return;
     }
 
     // --- K.O. / waktu habis & intensitas musik klimaks ---
     if (this.phase === 'fight') {
+      this.fightFrames++;
       const need = this.roundsToWin;
       const isFinalRound = need > 1 && this.wins[0] === need - 1 && this.wins[1] === need - 1;
       const lowHp = (f1.hp / f1.maxHp) <= 0.30 || (f2.hp / f2.maxHp) <= 0.30;
@@ -415,8 +702,43 @@ export class Match {
     }
   }
 
+  emitMatchEnd() {
+    if (this.ended) return;
+    this.ended = true;
+    const [f1, f2] = this.fighters;
+    const replayData = this.recorder ? this.recorder.finalize(this, this.matchWinner, this.wins) : null;
+    if (replayData && this.recorder.introSkipFrame >= 0) {
+      replayData.introSkipFrame = this.recorder.introSkipFrame;
+    }
+    if (this.replayPlayer && this.replayPlayer.data.finalChecksum && !this.replayPlayer.desyncDetected) {
+      this.replayPlayer.verifyChecksum(this.frameCount, this);
+    }
+    if (this.onEnd) this.onEnd({
+      mode: this.mode,
+      isReplay: this.isReplay,
+      bossBattle: this.bossBattle,
+      tournamentMode: !!this.cfg.tournamentMode,
+      swapped: !!this.cfg.swapped,
+      winner: this.matchWinner,
+      wins: [...this.wins],
+      p1: this.cfg.p1,
+      p2: this.cfg.p2,
+      p1Palette: f1.paletteIndex,
+      p2Palette: f2.paletteIndex,
+      arena: this.cfg.arena,
+      difficulty: this.cfg.difficulty,
+      p1Hp: f1.hp,
+      p1HpRatio: f1.hp / Math.max(1, f1.maxHp),
+      elapsedSec: Math.round((this.fightFrames / 60) * 10) / 10,
+      stats: this.stats.snapshot(),
+      replayData,
+    });
+  }
+
   introTitle() {
     if (this.mode === 'survival') return `SURVIVAL #${(this.cfg.survivalStreak || 0) + 1}`;
+    if (this.bossBattle && this.round === 1) return 'BOSS: OMEGA CORE';
+    if (this.cfg.roundTitle && this.round === 1) return this.cfg.roundTitle;
     if (this.mode === 'arcade' && this.cfg.isBoss && this.round === 1) return 'FINAL BOSS';
     const need = this.roundsToWin;
     return (need > 1 && this.wins[0] === need - 1 && this.wins[1] === need - 1) ? 'FINAL ROUND' : 'ROUND ' + this.round;
@@ -472,17 +794,17 @@ export class Match {
         if (e.power > 1.5) {
           vfx.dust(e.fighter.x, e.fighter.y, 6);
           audio.play('land');
-          // Interaksi Arena: Atap Badai -> percikan air saat mendarat; Kuil Magma -> bara saat knockdown
-          if (aid === 'storm') vfx.arenaImpactFx('storm', 'land', e.fighter.x, e.fighter.y, e.fighter.facing);
-          if (aid === 'magma' && (e.fighter.state === STATE.KNOCKDOWN || e.fighter.state === STATE.KO)) {
-            vfx.arenaImpactFx('magma', 'knockdown', e.fighter.x, e.fighter.y, e.fighter.facing);
+          // Interaksi Arena saat mendarat / knockdown (visual murni)
+          if (aid === 'storm' || aid === 'sunset_pier') vfx.arenaImpactFx(aid, 'land', e.fighter.x, e.fighter.y, e.fighter.facing);
+          if ((aid === 'magma' || aid === 'canyon_bridge' || aid === 'glacier_aurora') && (e.fighter.state === STATE.KNOCKDOWN || e.fighter.state === STATE.KO)) {
+            vfx.arenaImpactFx(aid, 'knockdown', e.fighter.x, e.fighter.y, e.fighter.facing);
           }
         }
         break;
       case 'dash':
         audio.play('dash');
         vfx.dust(e.fighter.x, e.fighter.y, 7, -e.fighter.dashDir);
-        if (aid === 'neon' && e.fighter.onGround) vfx.arenaImpactFx('neon', 'splash', e.fighter.x, e.fighter.y, e.fighter.dashDir);
+        if ((aid === 'neon' || aid === 'sunset_pier') && e.fighter.onGround) vfx.arenaImpactFx(aid, 'splash', e.fighter.x, e.fighter.y, e.fighter.dashDir);
         break;
       case 'techRollStart':
         audio.play('dash');
@@ -512,8 +834,9 @@ export class Match {
         };
         this.camera.focus(f.x, f.y - 30, 1.18, 22, 4);
         // FASE 5: Arena Interaction saat Special
-        if (aid === 'magma') this.arenaFx.lavaSurge = 1.0;
-        else if (aid === 'neon') this.arenaFx.neonSurge = 0.9;
+        if (aid === 'magma' || aid === 'glacier_aurora') this.arenaFx.lavaSurge = 1.0;
+        else if (aid === 'neon' || aid === 'cyber_grid' || aid === 'sunset_pier') this.arenaFx.neonSurge = 0.95;
+        else if (aid === 'sky_citadel' || aid === 'cherry_plaza') this.arenaFx.moonPulse = 0.9;
         else if (aid === 'storm') this.arenaFx.stormGust = 0.85;
         break;
       }
@@ -642,6 +965,7 @@ export class Match {
       case 'launch': {
         const { attacker, defender, move, point, dir, counterHit, damage } = e;
         if (this.trainingCtrl) this.trainingCtrl.recordHit(attacker, defender, damage);
+        if (this.trialCtrl) this.trialCtrl.onHit(attacker, defender, move, damage);
         const col = attacker.colors.accent;
         vfx.launcherBurst(point.x, point.y, dir, move.vfxType, col, true);
         vfx.hitSparks(point.x, point.y, col, 2, dir);
@@ -681,12 +1005,13 @@ export class Match {
       case 'hit': {
         const { attacker, defender, move, point, dir, heavy, counterHit, damage } = e;
         if (this.trainingCtrl) this.trainingCtrl.recordHit(attacker, defender, damage);
+        if (this.trialCtrl) this.trialCtrl.onHit(attacker, defender, move, damage);
         const col = attacker.colors.accent;
         vfx.hitSparks(point.x, point.y, col, heavy ? 2 : 1, dir);
         if (move.explosionFx) vfx.explosion(point.x, point.y, col, 26);
         if (heavy || move.unblockable) {
-          if (aid === 'dojo') vfx.arenaImpactFx('dojo', 'heavy', point.x, point.y, dir);
-          if (aid === 'neon') this.arenaFx.neonSurge = Math.max(this.arenaFx.neonSurge, 0.7);
+          vfx.arenaImpactFx(aid, 'heavy', point.x, point.y, dir);
+          if (aid === 'neon' || aid === 'cyber_grid' || aid === 'sunset_pier') this.arenaFx.neonSurge = Math.max(this.arenaFx.neonSurge, 0.7);
           if (aid === 'storm') this.arenaFx.stormGust = Math.max(this.arenaFx.stormGust, 0.6);
         }
         if (counterHit) {
@@ -735,6 +1060,74 @@ export class Match {
         audio.play('block');
         vfx.shake(1, 4);
         break;
+      /* ---- EVENT NEON CLASH 4.0 ---- */
+      case 'clash': {
+        const { f1, f2, point } = e;
+        vfx.clash(point.x, point.y, f1.colors.accent, f2.colors.accent);
+        audio.play('clash');
+        vfx.shake(4, 10);
+        vfx.flash(0.18, '#ffffff');
+        this.camera.focus(point.x, point.y, 1.12, 12, 3);
+        this.vibrate(25);
+        break;
+      }
+      case 'wallBounce': {
+        const { attacker, point, dir } = e;
+        vfx.wallImpact(point.x, point.y, -dir, attacker?.colors?.accent || '#ffe14a', true);
+        audio.play('wallImpact');
+        vfx.shake(5, 11);
+        this.camera.focus(point.x, point.y, 1.12, 10, 2);
+        this.vibrate(28);
+        break;
+      }
+      case 'wallSplat': {
+        const { attacker, point, dir } = e;
+        vfx.wallImpact(point.x, point.y, -dir, attacker?.colors?.accent || '#ff8a3a', false);
+        audio.play('wallImpact');
+        vfx.shake(4, 9);
+        this.vibrate(22);
+        break;
+      }
+      case 'burstEscape': {
+        const f = e.fighter;
+        vfx.burstEscape(f.x, f.y - 28, f.colors.accent);
+        audio.play('burst');
+        vfx.flash(0.24, f.colors.accent);
+        vfx.shake(6, 14);
+        this.camera.focus(f.x, f.y - 28, 1.15, 14, 3);
+        this.vibrate(35);
+        break;
+      }
+      case 'pushBlock': {
+        const f = e.fighter;
+        vfx.pushBlock(f.x, f.y - 28, f.facing);
+        audio.play('pushBlock');
+        vfx.shake(2, 6);
+        break;
+      }
+      case 'delayedWakeup': {
+        const f = e.fighter;
+        vfx.popup(f.x, f.y - 24, 'DELAY WAKE', '#9aa8ff', 24);
+        break;
+      }
+      case 'bossTelegraph': {
+        const b = e.boss;
+        audio.play('bossWarn');
+        vfx.ring(b.x, b.y - 36, '#ff3b4a', 24, 6, 16);
+        break;
+      }
+      case 'bossPhase2': {
+        const b = e.boss;
+        audio.play('bossPhase');
+        vfx.bossPhase(b.x, b.y - 30);
+        vfx.flash(0.32, '#ff3b4a');
+        vfx.shake(8, 20);
+        this.arenaFx.neonSurge = 1.0;
+        this.camera.focus(b.x, b.y - 34, 1.18, 20, 4);
+        this.setBanner({ text: 'PHASE 2: OVERDRIVE', color: '#ff3b4a', scale: 4, sub: 'OMEGA CORE MENGAKTIFKAN REAKTOR PENUH!' });
+        this.vibrate(50);
+        break;
+      }
       default: break;
     }
   }
@@ -744,35 +1137,9 @@ export class Match {
    * ------------------------------------------------------------------ */
   updateReal(dt) {
     if (this.paused) return;
+    if (this.replayPlayer && this.replayPlayer.paused) return;
     this.bgTime += dt * Math.max(0.25, this.timeScale || 0.25);
     this.vfx.updateReal(dt);
-
-    if (this.phase === 'ko' && !this.vfx.slowmoActive) {
-      this.beginAnnounce('K.O.', this.koWinner, '#ff3b4a');
-    } else if (this.phase === 'announce') {
-      this.announceT += dt;
-      if (this.announceT > 2.0) this.finishRound();
-    } else if (this.phase === 'matchEnd') {
-      this.endT += dt;
-      if (this.endT > 2.4 && !this.ended) {
-        this.ended = true;
-        const [f1] = this.fighters;
-        if (this.onEnd) this.onEnd({
-          mode: this.mode,
-          winner: this.matchWinner,
-          wins: [...this.wins],
-          p1: this.cfg.p1,
-          p2: this.cfg.p2,
-          p1Palette: f1.paletteIndex,
-          p2Palette: this.fighters[1].paletteIndex,
-          arena: this.cfg.arena,
-          difficulty: this.cfg.difficulty,
-          p1Hp: f1.hp,
-          p1HpRatio: f1.hp / Math.max(1, f1.maxHp),
-          stats: this.stats.snapshot(),
-        });
-      }
-    }
   }
 
   /* ------------------------------------------------------------------
@@ -804,6 +1171,9 @@ export class Match {
     // HUD & overlay sinematik selalu di luar transformasi kamera agar HUD tetap stabil
     if (this.finisher.active) R.drawFinisherOverlay(ctx, this.finisher);
     else R.drawHUD(ctx, this);
+    if (this.phase === 'charIntro') R.drawIntroOverlay(ctx, this);
+    if (this.trials && this.trialCtrl) R.drawTrialsHUD(ctx, this);
+    if (this.isReplay && this.replayPlayer) R.drawReplayHUD(ctx, this);
     if (this.banner && !this.superFreeze.active) R.drawBanner(ctx, this.banner);
     this.vfx.drawFlash(ctx, W, H);
 
